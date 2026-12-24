@@ -33,7 +33,7 @@ class ZLPhotoPreviewSheet: UIView {
         
         static let btnH: CGFloat = 45
         
-        static let spacing: CGFloat = 1 / UIScreen.main.scale
+        @MainActor static let spacing: CGFloat = 1 / UIScreen.main.scale
     }
     
     private lazy var baseView: UIView = {
@@ -103,8 +103,6 @@ class ZLPhotoPreviewSheet: UIView {
     
     private var arrSelectedModels: [ZLPhotoModel] = []
     
-    private var preview = false
-    
     private var animate = true
     
     private var senderTabBarIsHidden: Bool?
@@ -123,25 +121,7 @@ class ZLPhotoPreviewSheet: UIView {
     
     private weak var sender: UIViewController?
     
-    private lazy var fetchImageQueue: OperationQueue = {
-        let queue = OperationQueue()
-        queue.maxConcurrentOperationCount = 3
-        return queue
-    }()
-    
-    /// Success callback
-    /// block params
-    ///  - params1: result models
-    ///  - params2: is full image
-    @objc public var selectImageBlock: (([ZLResultModel], Bool) -> Void)?
-    
-    /// Callback for photos that failed to parse
-    /// block params
-    ///  - params1: failed assets.
-    ///  - params2: index for asset
-    @objc public var selectImageRequestErrorBlock: (([PHAsset], [Int]) -> Void)?
-    
-    @objc public var cancelBlock: (() -> Void)?
+    var cancelBlock: (() -> Void)?
     
     var selectPhotosBlock: ((_ models: [ZLPhotoModel], _ isOriginal: Bool) -> Void)?
     
@@ -151,46 +131,7 @@ class ZLPhotoPreviewSheet: UIView {
         zl_debugPrint("ZLPhotoPreviewSheet deinit")
     }
     
-    /// - Parameter selectedAssets: preselected assets
-    @objc public convenience init(selectedAssets: [PHAsset]? = nil) {
-        self.init(frame: .zero)
-        let config = ZLPhotoConfiguration.default()
-        selectedAssets?.zl.removeDuplicate().forEach { asset in
-            if !config.allowMixSelect, asset.mediaType == .video {
-                return
-            }
-            
-            let m = ZLPhotoModel(asset: asset)
-            m.isSelected = true
-            self.arrSelectedModels.append(m)
-        }
-    }
-    
-    /// Using this init method, you can continue editing the selected photo.
-    /// - Note:
-    ///     If you want to continue the last edit, you need to satisfy the value of `saveNewImageAfterEdit` is `false` at the time of the last selection.
-    /// - Parameters:
-    ///    - results : preselected results
-    @objc public convenience init(results: [ZLResultModel]? = nil) {
-        self.init(frame: .zero)
-        
-        let config = ZLPhotoConfiguration.default()
-        results?.zl.removeDuplicate().forEach { result in
-            if !config.allowMixSelect, result.asset.mediaType == .video {
-                return
-            }
-            
-            let m = ZLPhotoModel(asset: result.asset)
-            if result.isEdited {
-                m.editImage = result.image
-                m.editImageModel = result.editModel
-            }
-            m.isSelected = true
-            self.arrSelectedModels.append(m)
-        }
-    }
-    
-    @objc public convenience init(models: [ZLPhotoModel]? = nil) {
+    convenience init(models: [ZLPhotoModel]? = nil) {
         self.init(frame: .zero)
         
         let config = ZLPhotoConfiguration.default()
@@ -217,11 +158,11 @@ class ZLPhotoPreviewSheet: UIView {
     }
     
     @available(*, unavailable)
-    public required init?(coder: NSCoder) {
+    required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
     
-    override public func layoutSubviews() {
+    override func layoutSubviews() {
         super.layoutSubviews()
         
         baseView.frame = CGRect(x: 0, y: bounds.height - baseViewHeight, width: bounds.width, height: baseViewHeight)
@@ -290,57 +231,7 @@ class ZLPhotoPreviewSheet: UIView {
         return true
     }
     
-    /// - Warning: When calling this method in OC language, make sure that the `sender` is not zero
-    @objc public func showPreview(animate: Bool = true, sender: UIViewController) {
-        show(preview: true, animate: animate, sender: sender)
-    }
-    
-    /// - Warning: When calling this method in OC language, make sure that the `sender` is not zero
-    @objc public func showPhotoLibrary(sender: UIViewController) {
-        show(preview: false, animate: false, sender: sender)
-    }
-    
-    /// 传入已选择的assets，并预览
-    @objc public func previewAssets(
-        sender: UIViewController,
-        assets: [PHAsset],
-        index: Int,
-        isOriginal: Bool,
-        showBottomViewAndSelectBtn: Bool = true
-    ) {
-        assert(!assets.isEmpty, "Assets cannot be empty")
-        
-        let models = assets.zl.removeDuplicate().map { asset -> ZLPhotoModel in
-            let m = ZLPhotoModel(asset: asset)
-            m.isSelected = true
-            return m
-        }
-        
-        guard !models.isEmpty else {
-            return
-        }
-        
-        arrSelectedModels.removeAll()
-        arrSelectedModels.append(contentsOf: models)
-        self.sender = sender
-        isSelectOriginal = isOriginal
-        isHidden = true
-        sender.view.addSubview(self)
-        
-        let vc = ZLPhotoPreviewController(photos: models, index: index, showBottomViewAndSelectBtn: showBottomViewAndSelectBtn)
-        vc.autoSelectCurrentIfNotSelectAnyone = false
-        let nav = getImageNav(rootViewController: vc)
-        vc.backBlock = { [weak self] in
-            self?.hide { [weak self] in
-                self?.cancelBlock?()
-            }
-        }
-        
-        sender.showDetailViewController(nav, sender: nil)
-    }
-    
-    private func show(preview: Bool, animate: Bool, sender: UIViewController) {
-        self.preview = preview
+    func show(animate: Bool, sender: UIViewController) {
         self.animate = animate
         self.sender = sender
         
@@ -354,29 +245,20 @@ class ZLPhotoPreviewSheet: UIView {
                         // 不符合苹果审核，这里注释掉 https://github.com/longitachi/ZLPhotoBrowser/issues/969#issuecomment-2601632232
 //                        self.showNoAuthorityAlert()
                     } else if status == .authorized {
-                        if self.preview {
-                            self.loadPhotos()
-                            self.show()
-                        } else {
-                            self.photoLibraryBtnClick()
-                        }
+                        self.loadPhotos()
+                        self.show()
                     }
                 }
             }
             
             sender.view.addSubview(self)
         } else {
-            if preview {
-                loadPhotos()
-                show()
-            } else {
-                sender.view.addSubview(self)
-                photoLibraryBtnClick()
-            }
+            loadPhotos()
+            show()
         }
         
         // Register for the album change notification when the status is limited, because the photoLibraryDidChange method will be repeated multiple times each time the album changes, causing the interface to refresh multiple times. So the album changes are not monitored in other authority.
-        if #available(iOS 14.0, *), preview, PHPhotoLibrary.zl.authStatus(for: .readWrite) == .limited {
+        if PHPhotoLibrary.zl.authStatus(for: .readWrite) == .limited {
             PHPhotoLibrary.shared().register(self)
         }
     }
@@ -421,6 +303,8 @@ class ZLPhotoPreviewSheet: UIView {
     }
     
     func hide(completion: (() -> Void)? = nil) {
+        PHPhotoLibrary.shared().unregisterChangeObserver(self)
+        
         if animate {
             var frame = baseView.frame
             frame.origin.y += baseViewHeight
@@ -438,8 +322,8 @@ class ZLPhotoPreviewSheet: UIView {
             removeFromSuperview()
         }
         
-        if let temp = senderTabBarIsHidden {
-            sender?.tabBarController?.tabBar.isHidden = temp
+        if let senderTabBarIsHidden {
+            sender?.tabBarController?.tabBar.isHidden = senderTabBarIsHidden
         }
     }
     
@@ -468,7 +352,7 @@ class ZLPhotoPreviewSheet: UIView {
         if config.useCustomCamera {
             let camera = ZLCustomCamera()
             camera.takeDoneBlock = { [weak self] image, videoUrl in
-                self?.save(image: image, videoUrl: videoUrl)
+                self?.save(image: image, videoURL: videoUrl)
             }
             sender?.showDetailViewController(camera, sender: nil)
         } else {
@@ -503,14 +387,8 @@ class ZLPhotoPreviewSheet: UIView {
     }
     
     @objc private func photoLibraryBtnClick() {
-        PHPhotoLibrary.shared().unregisterChangeObserver(self)
         animate = false
-        
-        if let showLibraryBlock {
-            showLibraryBlock(arrSelectedModels, isSelectOriginal)
-        } else {
-            showThumbnailViewController()
-        }
+        showLibraryBlock?(arrSelectedModels, isSelectOriginal)
     }
     
     @objc private func cancelBtnClick() {
@@ -521,11 +399,7 @@ class ZLPhotoPreviewSheet: UIView {
             return
         }
         
-        if let selectPhotosBlock {
-            selectPhotosBlock(arrSelectedModels, isSelectOriginal)
-        } else {
-            requestSelectPhoto()
-        }
+        selectPhotosBlock?(arrSelectedModels, isSelectOriginal)
     }
     
     @objc private func panSelectAction(_ pan: UIPanGestureRecognizer) {
@@ -572,7 +446,7 @@ class ZLPhotoPreviewSheet: UIView {
             if pvRect.midY < -10 {
                 arrSelectedModels.removeAll()
                 arrSelectedModels.append(panModel!)
-                requestSelectPhoto()
+                selectPhotosBlock?(arrSelectedModels, isSelectOriginal)
                 callBack = true
             }
             
@@ -592,125 +466,6 @@ class ZLPhotoPreviewSheet: UIView {
                 panImageView?.removeFromSuperview()
                 panImageView = nil
                 panCell = nil
-            }
-        }
-    }
-    
-    private func requestSelectPhoto(viewController: UIViewController? = nil) {
-        guard !arrSelectedModels.isEmpty else {
-            selectImageBlock?([], isSelectOriginal)
-            hide()
-            viewController?.dismiss(animated: true, completion: nil)
-            return
-        }
-        
-        let config = ZLPhotoConfiguration.default()
-        
-        if config.allowMixSelect {
-            let videoCount = arrSelectedModels.filter { $0.type == .video }.count
-            
-            if videoCount > config.maxVideoSelectCount {
-                showAlertView(String(format: localLanguageTextValue(.exceededMaxVideoSelectCount), ZLPhotoConfiguration.default().maxVideoSelectCount), viewController)
-                return
-            } else if videoCount < config.minVideoSelectCount {
-                showAlertView(String(format: localLanguageTextValue(.lessThanMinVideoSelectCount), ZLPhotoConfiguration.default().minVideoSelectCount), viewController)
-                return
-            }
-        }
-        
-        let hud = ZLProgressHUD.show(toast: .processing, timeout: ZLPhotoUIConfiguration.default().timeout)
-        
-        var timeout = false
-        hud.timeoutBlock = { [weak self] in
-            timeout = true
-            showAlertView(localLanguageTextValue(.timeout), viewController ?? self?.sender)
-            self?.fetchImageQueue.cancelAllOperations()
-        }
-        
-        let isOriginal = config.allowSelectOriginal ? isSelectOriginal : config.alwaysRequestOriginal
-        
-        let callback = { [weak self] (sucModels: [ZLResultModel], errorAssets: [PHAsset], errorIndexs: [Int]) in
-            hud.hide()
-            
-            func call() {
-                self?.selectImageBlock?(sucModels, isOriginal)
-                if !errorAssets.isEmpty {
-                    self?.selectImageRequestErrorBlock?(errorAssets, errorIndexs)
-                }
-            }
-            
-            if let vc = viewController {
-                vc.dismiss(animated: true) {
-                    call()
-                    self?.hide()
-                }
-            } else {
-                self?.hide {
-                    call()
-                }
-            }
-            
-            self?.arrSelectedModels.removeAll()
-            self?.arrDataSources.removeAll()
-        }
-        
-        var results: [ZLResultModel?] = Array(repeating: nil, count: arrSelectedModels.count)
-        var errorAssets: [PHAsset] = []
-        var errorIndexs: [Int] = []
-        
-        var sucCount = 0
-        let totalCount = arrSelectedModels.count
-        
-        for (i, m) in arrSelectedModels.enumerated() {
-            let operation = ZLFetchImageOperation(model: m, isOriginal: isOriginal) { image, asset in
-                guard !timeout else { return }
-                
-                sucCount += 1
-                
-                if let image = image {
-                    let isEdited = m.editImage != nil && !config.saveNewImageAfterEdit
-                    let model = ZLResultModel(
-                        asset: asset ?? m.asset,
-                        image: image,
-                        isEdited: isEdited,
-                        editModel: isEdited ? m.editImageModel : nil,
-                        index: i
-                    )
-                    results[i] = model
-                    zl_debugPrint("ZLPhotoBrowser: suc request \(i)")
-                } else {
-                    errorAssets.append(m.asset)
-                    errorIndexs.append(i)
-                    zl_debugPrint("ZLPhotoBrowser: failed request \(i)")
-                }
-                
-                guard sucCount >= totalCount else { return }
-                
-                callback(
-                    results.compactMap { $0 },
-                    errorAssets,
-                    errorIndexs
-                )
-            }
-            fetchImageQueue.addOperation(operation)
-        }
-    }
-    
-    private func showThumbnailViewController() {
-        ZLPhotoManager.getCameraRollAlbum(allowSelectImage: ZLPhotoConfiguration.default().allowSelectImage, allowSelectVideo: ZLPhotoConfiguration.default().allowSelectVideo) { [weak self] cameraRoll in
-            guard let `self` = self else { return }
-            let nav: ZLImageNavController
-            if ZLPhotoUIConfiguration.default().style == .embedAlbumList {
-                let tvc = ZLThumbnailViewController(albumList: cameraRoll)
-                nav = self.getImageNav(rootViewController: tvc)
-            } else {
-                nav = self.getImageNav(rootViewController: ZLAlbumListController())
-                let tvc = ZLThumbnailViewController(albumList: cameraRoll)
-                nav.pushViewController(tvc, animated: true)
-            }
-            
-            self.sender?.present(nav, animated: true) {
-                self.isHidden = true
             }
         }
     }
@@ -736,14 +491,14 @@ class ZLPhotoPreviewSheet: UIView {
         let hud = ZLProgressHUD.show(timeout: ZLPhotoUIConfiguration.default().timeout)
         hud.timeoutBlock = { [weak self] in
             showAlertView(localLanguageTextValue(.timeout), self?.sender)
-            if let requestAssetID = requestAssetID {
+            if let requestAssetID {
                 PHImageManager.default().cancelImageRequest(requestAssetID)
             }
         }
         
         requestAssetID = ZLPhotoManager.fetchImage(for: model.asset, size: model.previewSize) { [weak self] image, isDegraded in
             if !isDegraded {
-                if let image = image {
+                if let image {
                     ZLEditImageViewController.showEditImageVC(parentVC: self?.sender, image: image, editModel: model.editImageModel) { [weak self] ei, editImageModel, _  in
                         model.isSelected = true
                         model.editImage = ei
@@ -751,7 +506,7 @@ class ZLPhotoPreviewSheet: UIView {
                         self?.arrSelectedModels.append(model)
                         ZLPhotoConfiguration.default().didSelectAsset?(model.asset)
                         
-                        self?.requestSelectPhoto()
+                        self?.selectPhotosBlock?(self?.arrSelectedModels ?? [], self?.isSelectOriginal ?? false)
                     }
                 } else {
                     showAlertView(localLanguageTextValue(.imageLoadFailed), self?.sender)
@@ -768,36 +523,21 @@ class ZLPhotoPreviewSheet: UIView {
         let hud = ZLProgressHUD.show(timeout: ZLPhotoUIConfiguration.default().timeout)
         hud.timeoutBlock = { [weak self] in
             showAlertView(localLanguageTextValue(.timeout), self?.sender)
-            if let requestAssetID = requestAssetID {
+            if let requestAssetID {
                 PHImageManager.default().cancelImageRequest(requestAssetID)
             }
         }
         
         func inner_showEditVideoVC(_ avAsset: AVAsset) {
             let vc = ZLEditVideoViewController(avAsset: avAsset)
-            vc.editFinishBlock = { [weak self] url in
-                if let url = url {
-                    ZLPhotoManager.saveVideoToAlbum(url: url) { [weak self] error, asset in
-                        if error == nil, let asset {
-                            let m = ZLPhotoModel(asset: asset)
-                            m.isSelected = true
-                            self?.arrSelectedModels.removeAll()
-                            self?.arrSelectedModels.append(m)
-                            config.didSelectAsset?(asset)
-                            
-                            self?.requestSelectPhoto()
-                        } else {
-                            showAlertView(localLanguageTextValue(.saveVideoError), self?.sender)
-                        }
-                    }
-                } else {
-                    self?.arrSelectedModels.removeAll()
-                    model.isSelected = true
-                    self?.arrSelectedModels.append(model)
-                    config.didSelectAsset?(model.asset)
-                    
-                    self?.requestSelectPhoto()
-                }
+            vc.editFinishBlock = { [weak self] editModel in
+                model.isSelected = true
+                model.editVideoModel = editModel
+                self?.arrSelectedModels.removeAll()
+                self?.arrSelectedModels.append(model)
+                config.didSelectAsset?(model.asset)
+                
+                self?.selectPhotosBlock?(self?.arrSelectedModels ?? [], self?.isSelectOriginal ?? false)
             }
             vc.modalPresentationStyle = .fullScreen
             sender?.showDetailViewController(vc, sender: nil)
@@ -806,7 +546,7 @@ class ZLPhotoPreviewSheet: UIView {
         // 提前fetch一下 avasset
         requestAssetID = ZLPhotoManager.fetchAVAsset(forVideo: model.asset) { [weak self] avAsset, _ in
             hud.hide()
-            if let avAsset = avAsset {
+            if let avAsset {
                 inner_showEditVideoVC(avAsset)
             } else {
                 showAlertView(localLanguageTextValue(.timeout), self?.sender)
@@ -822,12 +562,8 @@ class ZLPhotoPreviewSheet: UIView {
             self?.arrSelectedModels.removeAll()
             self?.arrSelectedModels.append(contentsOf: nav?.arrSelectedModels ?? [])
             
-            if let block = self?.selectPhotosBlock {
-                nav?.dismiss(animated: true) {
-                    block(self?.arrSelectedModels ?? [], self?.isSelectOriginal ?? false)
-                }
-            } else {
-                self?.requestSelectPhoto(viewController: nav)
+            nav?.dismiss(animated: true) {
+                self?.selectPhotosBlock?(self?.arrSelectedModels ?? [], self?.isSelectOriginal ?? false)
             }
         }
         
@@ -843,8 +579,8 @@ class ZLPhotoPreviewSheet: UIView {
         return nav
     }
     
-    private func save(image: UIImage?, videoUrl: URL?) {
-        if let image = image {
+    private func save(image: UIImage?, videoURL: URL?) {
+        if let image {
             let hud = ZLProgressHUD.show(toast: .processing)
             ZLPhotoManager.saveImageToAlbum(image: image) { [weak self] error, asset in
                 hud.hide()
@@ -855,9 +591,9 @@ class ZLPhotoPreviewSheet: UIView {
                     showAlertView(localLanguageTextValue(.saveImageError), self?.sender)
                 }
             }
-        } else if let videoUrl = videoUrl {
+        } else if let videoURL {
             let hud = ZLProgressHUD.show(toast: .processing)
-            ZLPhotoManager.saveVideoToAlbum(url: videoUrl) { [weak self] error, asset in
+            ZLPhotoManager.saveVideoToAlbum(url: videoURL) { [weak self] error, asset in
                 hud.hide()
                 if error == nil, let asset {
                     let model = ZLPhotoModel(asset: asset)
@@ -873,23 +609,32 @@ class ZLPhotoPreviewSheet: UIView {
         arrDataSources.insert(newModel, at: 0)
         let config = ZLPhotoConfiguration.default()
         
-        var canSelect = true
-        // If mixed selection is not allowed, and the newModel type is video, it will not be selected.
-        if !config.allowMixSelect, newModel.type == .video {
-            canSelect = false
+        // 如果从拍照出来的是图片，且是自定义相机，且满足了编辑条件，代表从拍照界面已经编辑过了，这里就不重复进入后续编辑逻辑了，直接返回
+        if newModel.type == .image,
+           config.useCustomCamera,
+           config.maxSelectCount == 1,
+           config.editAfterSelectThumbnailImage,
+           config.allowEditImage {
+            newModel.isSelected = true
+            arrSelectedModels.append(newModel)
+            config.didSelectAsset?(newModel.asset)
+            selectPhotosBlock?(arrSelectedModels, isSelectOriginal)
+            return
         }
-        // 单选模式，且不显示选择按钮时，不允许选择
-        if config.maxSelectCount == 1, !config.showSelectBtnWhenSingleSelect {
-            canSelect = false
-        }
-        if canSelect, canAddModel(newModel, currentSelectCount: arrSelectedModels.count, sender: sender, showAlert: false, selectedModels: arrSelectedModels) {
+        
+        // 是否是单选模式，且不显示选择按钮
+        let isSingleAndNotShowSelectBtnMode = config.maxSelectCount == 1 && !config.showSelectBtnWhenSingleSelect
+        
+        if canAddModel(newModel, currentSelectModels: arrSelectedModels, sender: sender, showAlert: false) {
             if !shouldDirectEdit(newModel) {
-                newModel.isSelected = true
-                arrSelectedModels.append(newModel)
-                config.didSelectAsset?(newModel.asset)
+                if config.callbackDirectlyAfterTakingPhoto || !isSingleAndNotShowSelectBtnMode {
+                    newModel.isSelected = true
+                    arrSelectedModels.append(newModel)
+                    config.didSelectAsset?(newModel.asset)
+                }
                 
                 if config.callbackDirectlyAfterTakingPhoto {
-                    requestSelectPhoto()
+                    selectPhotosBlock?(arrSelectedModels, isSelectOriginal)
                     return
                 }
             }
@@ -911,14 +656,14 @@ class ZLPhotoPreviewSheet: UIView {
 }
 
 extension ZLPhotoPreviewSheet: UIGestureRecognizerDelegate {
-    override public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         let location = gestureRecognizer.location(in: self)
         return !baseView.frame.contains(location)
     }
 }
 
 extension ZLPhotoPreviewSheet: UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
-    public func collectionView(_ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout, sizeForItemAt indexPath: IndexPath) -> CGSize {
+    func collectionView(_ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout, sizeForItemAt indexPath: IndexPath) -> CGSize {
         let m = arrDataSources[indexPath.row]
         let w = CGFloat(m.asset.pixelWidth)
         let h = CGFloat(m.asset.pixelHeight)
@@ -926,12 +671,12 @@ extension ZLPhotoPreviewSheet: UICollectionViewDataSource, UICollectionViewDeleg
         return CGSize(width: collectionView.frame.height * scale, height: collectionView.frame.height)
     }
     
-    public func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
+    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
         placeholderLabel.isHidden = arrSelectedModels.isEmpty
         return arrDataSources.count
     }
     
-    public func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
+    func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: ZLThumbnailPhotoCell.zl.identifier, for: indexPath) as! ZLThumbnailPhotoCell
         
         let config = ZLPhotoConfiguration.default()
@@ -942,10 +687,7 @@ extension ZLPhotoPreviewSheet: UICollectionViewDataSource, UICollectionViewDeleg
             guard let `self` = self else { return }
             
             if !model.isSelected {
-                let config = ZLPhotoConfiguration.default()
-                let currentSelectCount = self.arrSelectedModels.count
-                
-                guard canAddModel(model, currentSelectCount: currentSelectCount, sender: self.sender, selectedModels: self.arrSelectedModels) else {
+                guard canAddModel(model, currentSelectModels: self.arrSelectedModels, sender: self.sender) else {
                     return
                 }
                 
@@ -986,7 +728,7 @@ extension ZLPhotoPreviewSheet: UICollectionViewDataSource, UICollectionViewDeleg
         return cell
     }
     
-    public func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+    func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         guard let c = cell as? ZLThumbnailPhotoCell else {
             return
         }
@@ -994,7 +736,7 @@ extension ZLPhotoPreviewSheet: UICollectionViewDataSource, UICollectionViewDeleg
         setCellMaskView(c, isSelected: model.isSelected, model: model)
     }
     
-    public func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         guard let cell = collectionView.cellForItem(at: indexPath) as? ZLThumbnailPhotoCell else {
             return
         }
@@ -1054,14 +796,10 @@ extension ZLPhotoPreviewSheet: UICollectionViewDataSource, UICollectionViewDeleg
             config.maxSelectCount == 1 &&
             model.type.rawValue < ZLPhotoModel.MediaType.video.rawValue
         
-        let canEditVideo = (config.editAfterSelectThumbnailImage &&
+        let canEditVideo = config.editAfterSelectThumbnailImage &&
             config.allowEditVideo &&
             model.type == .video &&
-            config.maxSelectCount == 1) ||
-            (config.allowEditVideo &&
-                model.type == .video &&
-                !config.allowMixSelect &&
-                config.cropVideoAfterSelectThumbnail)
+            config.maxSelectCount == 1
         
         // 当前未选择图片 或已经选择了一张并且点击的是已选择的图片
         let flag = arrSelectedModels.isEmpty || (arrSelectedModels.count == 1 && arrSelectedModels.first?.ident == model.ident)
@@ -1139,33 +877,24 @@ extension ZLPhotoPreviewSheet: UICollectionViewDataSource, UICollectionViewDeleg
             if uiConfig.showSelectedBorder {
                 cell.layer.borderWidth = 4
             }
-        } else {
-            let selCount = arrSelectedModels.count
-            if selCount < config.maxSelectCount {
-                if config.allowMixSelect {
-                    let videoCount = arrSelectedModels.filter { $0.type == .video }.count
-                    if videoCount >= config.maxVideoSelectCount, model.type == .video {
-                        cell.coverView.backgroundColor = .zl.invalidMaskColor
-                        cell.coverView.isHidden = !uiConfig.showInvalidMask
-                        cell.enableSelect = false
-                    } else if (config.maxSelectCount - selCount) <= (config.minVideoSelectCount - videoCount), model.type != .video {
-                        cell.coverView.backgroundColor = .zl.invalidMaskColor
-                        cell.coverView.isHidden = !uiConfig.showInvalidMask
-                        cell.enableSelect = false
-                    }
-                } else if selCount > 0 {
-                    cell.coverView.backgroundColor = .zl.invalidMaskColor
-                    cell.coverView.isHidden = (!uiConfig.showInvalidMask || model.type != .video)
-                    cell.enableSelect = model.type != .video
-                }
-            } else if selCount >= config.maxSelectCount {
+            return
+        }
+        
+        let selCount = arrSelectedModels.count
+        if selCount < config.maxSelectCount {
+            if !config.allowMixSelect, selCount > 0 {
+                let selectIsVideo = arrSelectedModels.first?.isVideo ?? false
                 cell.coverView.backgroundColor = .zl.invalidMaskColor
-                cell.coverView.isHidden = !uiConfig.showInvalidMask
-                cell.enableSelect = false
+                cell.coverView.isHidden = (!uiConfig.showInvalidMask || model.isVideo == selectIsVideo)
+                cell.enableSelect = model.isVideo == selectIsVideo
             }
-            if uiConfig.showSelectedBorder {
-                cell.layer.borderWidth = 0
-            }
+        } else if selCount >= config.maxSelectCount {
+            cell.coverView.backgroundColor = .zl.invalidMaskColor
+            cell.coverView.isHidden = !uiConfig.showInvalidMask
+            cell.enableSelect = false
+        }
+        if uiConfig.showSelectedBorder {
+            cell.layer.borderWidth = 0
         }
     }
     
@@ -1181,21 +910,21 @@ extension ZLPhotoPreviewSheet: UICollectionViewDataSource, UICollectionViewDeleg
 }
 
 extension ZLPhotoPreviewSheet: UIImagePickerControllerDelegate, UINavigationControllerDelegate {
-    public func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+    func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
         picker.dismiss(animated: true)
     }
     
-    public func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+    func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
         picker.dismiss(animated: true) {
             let image = info[.originalImage] as? UIImage
             let url = info[.mediaURL] as? URL
-            self.save(image: image, videoUrl: url)
+            self.save(image: image, videoURL: url)
         }
     }
 }
 
-extension ZLPhotoPreviewSheet: PHPhotoLibraryChangeObserver {
-    public func photoLibraryDidChange(_ changeInstance: PHChange) {
+extension ZLPhotoPreviewSheet: @preconcurrency PHPhotoLibraryChangeObserver {
+    func photoLibraryDidChange(_ changeInstance: PHChange) {
         PHPhotoLibrary.shared().unregisterChangeObserver(self)
         ZLMainAsync {
             self.loadPhotos()

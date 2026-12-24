@@ -117,6 +117,7 @@
 		FD7274B8286ECBE300FF8CAD /* UIColor+Hex.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD7274B7286ECBE300FF8CAD /* UIColor+Hex.swift */; };
 		FD7274BA286ED42900FF8CAD /* ZLCustomAlertAction+Color.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD7274B9286ED42900FF8CAD /* ZLCustomAlertAction+Color.swift */; };
 		FD7274BC286ED7F400FF8CAD /* CustomAlertControllerTransitionAnimation.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD7274BB286ED7F400FF8CAD /* CustomAlertControllerTransitionAnimation.swift */; };
+		FDC384EF2EA725AC001CA8B6 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDC384EE2EA725AC001CA8B6 /* SceneDelegate.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -279,6 +280,7 @@
 		FD7274BB286ED7F400FF8CAD /* CustomAlertControllerTransitionAnimation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CustomAlertControllerTransitionAnimation.swift; sourceTree = "<group>"; };
 		FDB34115280D8565008F20B3 /* tr */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = tr; path = tr.lproj/Main.strings; sourceTree = "<group>"; };
 		FDB34116280D8565008F20B3 /* tr */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = tr; path = tr.lproj/LaunchScreen.strings; sourceTree = "<group>"; };
+		FDC384EE2EA725AC001CA8B6 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -371,6 +373,7 @@
 				FD7274B3286EC79D00FF8CAD /* CustomAlert */,
 				FD7274B6286ECB9D00FF8CAD /* Extension */,
 				E4C911A224E283D80061DA40 /* AppDelegate.swift */,
+				FDC384EE2EA725AC001CA8B6 /* SceneDelegate.swift */,
 				E4C911A624E283D80061DA40 /* ViewController.swift */,
 				E480050725316920008A2B67 /* ZLCustomFilter.swift */,
 				D0C22CBB2EFBF86C008888CB /* MJCustomClipImageViewController.swift */,
@@ -671,6 +674,7 @@
 				E4A410D624F39F0000EEC20B /* ConstraintOffsetTarget.swift in Sources */,
 				E44A20F02567763A00FE6CAE /* ImageStickerContainerView.swift in Sources */,
 				FD0F5AD42AFDDA1800EE83F3 /* SizeExtensions.swift in Sources */,
+				FDC384EF2EA725AC001CA8B6 /* SceneDelegate.swift in Sources */,
 				E4C69FEE253EDA8600AE466C /* PhotoConfigureCNViewController.swift in Sources */,
 				E4A410DA24F39F0000EEC20B /* ConstraintLayoutGuideDSL.swift in Sources */,
 				FD0F5AB02AFDDA1800EE83F3 /* KingfisherOptionsInfo.swift in Sources */,
@@ -909,7 +913,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = 7CA89CVK8A;
 				INFOPLIST_FILE = Example/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 12.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -932,7 +936,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = 7CA89CVK8A;
 				INFOPLIST_FILE = Example/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 12.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",

@@ -97,41 +97,88 @@ public class ZLAlbumListModel: NSObject {
     
     @discardableResult
     public func preloadPhotos(loadAll: Bool = false) -> [ZLPhotoModel] {
+        let request = makePreloadRequest(loadAll: loadAll)
+        let models = request.fetchModels()
+        commitPreload(request, models: models)
+        return models
+    }
+    
+    /// 计算下一页需要加载的范围，不修改自身状态，需在主线程调用。
+    /// `fetchModels()` 可以在任意线程执行，完成后回到主线程调用 `commitPreload(_:models:)` 写入结果。
+    func makePreloadRequest(loadAll: Bool) -> PreloadRequest {
+        let snapshot = result
+        let config = ZLPhotoConfiguration.default()
+        var request = PreloadRequest(
+            snapshot: snapshot,
+            indexSet: IndexSet(),
+            nextLoadIndex: currentLoadIndex,
+            resetModels: false,
+            ascending: ZLPhotoUIConfiguration.default().sortAscending,
+            allowSelectImage: config.allowSelectImage,
+            allowSelectVideo: config.allowSelectVideo
+        )
+
         // 受限访问时，如果首次未选择任何照片，currentLoadIndex会为0，那么后续再添加照片的时候，需要重置该值来触发重新加载
         // bug: https://github.com/longitachi/ZLPhotoBrowser/issues/1016
-        if currentLoadIndex == 0, models.count != result.count {
-            currentLoadIndex = result.count
-            models.removeAll()
+        if request.nextLoadIndex == 0, models.count != snapshot.count {
+            request.nextLoadIndex = snapshot.count
+            request.resetModels = true
         }
         
-        guard currentLoadIndex > 0 else { return [] }
+        guard request.nextLoadIndex > 0 else { return request }
+
+        let loadEndIndex = min(request.nextLoadIndex, snapshot.count)
+        guard loadEndIndex > 0 else { return request }
         
         var loadCount = onceLoadCount
-        let isFirstLoad = currentLoadIndex == result.count
+        let isFirstLoad = loadEndIndex == snapshot.count
         if isFirstLoad {
             // mod横竖屏列数的最小公倍数，并在第一次加载时候把余数给加载了，从而使后续分页加载的数据均为整数行
-            let mod = result.count % lcmColumns
+            let mod = snapshot.count % lcmColumns
             loadCount = onceLoadCount + mod
         }
         
-        let minIndex = loadAll ? 0 : max(0, currentLoadIndex - loadCount)
-        let indexSet = IndexSet(minIndex..<currentLoadIndex)
-        currentLoadIndex = minIndex
-        let models = ZLPhotoManager.fetchPhoto(
-            in: result,
-            ascending: ZLPhotoUIConfiguration.default().sortAscending,
-            allowSelectImage: ZLPhotoConfiguration.default().allowSelectImage,
-            allowSelectVideo: ZLPhotoConfiguration.default().allowSelectVideo,
-            indexSet: indexSet
-        )
+        let minIndex = loadAll ? 0 : max(0, loadEndIndex - loadCount)
+        request.indexSet = IndexSet(minIndex..<loadEndIndex)
+        request.nextLoadIndex = minIndex
+        return request
+    }
+    
+    /// 将 `fetchModels()` 的结果写入，需在主线程调用。
+    func commitPreload(_ request: PreloadRequest, models: [ZLPhotoModel]) {
+        if request.resetModels {
+            self.models.removeAll()
+        }
+        currentLoadIndex = request.nextLoadIndex
         
-        if ZLPhotoUIConfiguration.default().sortAscending {
+        if request.ascending {
             self.models.insert(contentsOf: models, at: 0)
         } else {
             self.models.append(contentsOf: models)
         }
+    }
+    
+    struct PreloadRequest {
+        fileprivate let snapshot: PHFetchResult<PHAsset>
+        fileprivate var indexSet: IndexSet
+        fileprivate var nextLoadIndex: Int
+        fileprivate var resetModels: Bool
+        fileprivate let ascending: Bool
+        fileprivate let allowSelectImage: Bool
+        fileprivate let allowSelectVideo: Bool
         
-        return models
+        /// 只读取快照，不访问 `ZLAlbumListModel` 的可变状态，可在任意线程调用。
+        func fetchModels() -> [ZLPhotoModel] {
+            guard !indexSet.isEmpty else { return [] }
+            
+            return ZLPhotoManager.fetchPhoto(
+                in: snapshot,
+                ascending: ascending,
+                allowSelectImage: allowSelectImage,
+                allowSelectVideo: allowSelectVideo,
+                indexSet: indexSet
+            )
+        }
     }
     
     func refreshResult() {

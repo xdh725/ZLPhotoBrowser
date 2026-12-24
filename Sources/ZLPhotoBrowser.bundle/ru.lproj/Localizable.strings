@@ -33,6 +33,7 @@
 "smallerThanMinVideoDataSize" = "Невозможно выбрать видео размером менее %@МБ";
 "exceededMaxVideoSelectCount" = "Максимальное количество выбранных видео: %ld";
 "lessThanMinVideoSelectCount" = "Количество мин. Выбора видео: %ld";
+"cannotMixSelect" = "Нельзя выбрать и изображения, и видео одновременно";
 
 "noCameraAuthorityAlertMessage" = "Разрешите %@ доступ к камере вашего устройства в \"Настройки\" > \"Конфиденциальность\" > \"Камера\"";
 "noPhotoLibraryAuthorityAlertMessage" = "Разрешите %@ доступ к вашему альбому в \"Настройки\" > \"Конфиденциальность\" > \"Фото\"";
@@ -73,6 +74,11 @@
 "depthEffect" = "Портреты";
 "livePhotos" = "Live Photos";
 "animated" = "Анимированные";
+"longExposures" = "Длинная выдержка";
+"raw" = "RAW";
+"cinematicVideos" = "Кинематографические";
+"spatialMedia" = "Пространственное";
+"screenRecordings" = "Записи экрана";
 "myPhotoStream" = "Мой фотопоток";
 
 "noTitleAlbumListPlaceholder" = "Все фотографии";

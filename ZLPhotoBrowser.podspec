@@ -8,14 +8,14 @@ Pod::Spec.new do |s|
                               DESC
 
   s.homepage              = 'https://github.com/longitachi/ZLPhotoBrowser'
-  s.license               = { :type => 'MIT', :file => 'LICENSE' }
+  s.license               = { :type => 'Apache-2.0', :file => 'LICENSE' }
 
   s.author                = {'longitachi' => 'longitachi@163.com'}
   s.social_media_url      = 'https://github.com/longitachi'
 
   s.source                = {:git => 'https://github.com/xdh725/ZLPhotoBrowser.git', :tag => s.version}
 
-  s.ios.deployment_target = '10.0'
+  s.ios.deployment_target = '15.0'
 
   s.swift_versions        = ['5.0', '5.1', '5.2']
 

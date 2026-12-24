@@ -194,7 +194,7 @@ class ZLThumbnailPhotoCell: UICollectionViewCell {
         
         bottomShadowView.frame = CGRect(x: 0, y: bounds.height - 25, width: bounds.width, height: 25)
         videoTag.frame = CGRect(x: 5, y: 1, width: 20, height: 15)
-        livePhotoTag.frame = CGRect(x: 5, y: -1, width: 20, height: 20)
+        livePhotoTag.frame = CGRect(x: 5, y: 0, width: 18, height: 18)
         editImageTag.frame = CGRect(x: 5, y: -1, width: 20, height: 20)
         
         // 计算 descLabel 自适应宽度
@@ -236,10 +236,12 @@ class ZLThumbnailPhotoCell: UICollectionViewCell {
         
         if model.type == .video {
             bottomShadowView.isHidden = false
-//            videoTag.isHidden = false
+            let hasEdit = model.editVideoModel != nil
+
             videoTag.isHidden = true
             livePhotoTag.isHidden = true
-            editImageTag.isHidden = true
+            editImageTag.isHidden = !hasEdit
+            descLabel.isHidden = hasEdit
             descLabel.text = model.duration
         } else if model.type == .gif, config.allowSelectGif  {
             bottomShadowView.isHidden = false
@@ -252,9 +254,9 @@ class ZLThumbnailPhotoCell: UICollectionViewCell {
             videoTag.isHidden = true
             livePhotoTag.isHidden = false
             editImageTag.isHidden = true
-            descLabel.text = "Live"
+            descLabel.text = ""
         } else {
-            if let _ = model.editImage {
+            if model.editImage != nil {
                 bottomShadowView.isHidden = false
                 videoTag.isHidden = true
                 livePhotoTag.isHidden = true
@@ -288,6 +290,8 @@ class ZLThumbnailPhotoCell: UICollectionViewCell {
         
         if let editImage = model.editImage {
             imageView.image = editImage
+        } else if let editVideoCoverImage = model.editVideoModel?.coverImage {
+            imageView.image = editVideoCoverImage
         } else {
             fetchSmallImage()
         }

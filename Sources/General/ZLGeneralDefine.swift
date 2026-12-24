@@ -85,26 +85,19 @@ func getAppName() -> String {
     return "App"
 }
 
-func deviceIsiPhone() -> Bool {
-    return UIDevice.current.userInterfaceIdiom == .phone
-}
-
-func deviceIsiPad() -> Bool {
-    return UIDevice.current.userInterfaceIdiom == .pad
-}
-
 func deviceSafeAreaInsets() -> UIEdgeInsets {
     var insets: UIEdgeInsets = .zero
-    
-    if #available(iOS 11, *) {
-        insets = UIApplication.shared.keyWindow?.safeAreaInsets ?? .zero
-    }
+        
+    // 系统权限弹窗期间 app 会处于 foregroundInactive，activeWindow 会返回 nil，
+    // 导致安全区被误读为 .zero（进而把刘海屏误判为非刘海屏、导航栏布局错误）。
+    // window.safeAreaInsets 与 app 激活状态无关，这里回退到 scene 中的 window。
+    insets = UIApplication.shared.zl.connectedWindowScene?.windows.first?.safeAreaInsets ?? .zero
     
     return insets
 }
 
 func deviceIsFringeScreen() -> Bool {
-    if UIApplication.shared.statusBarOrientation.isLandscape {
+    if UIApplication.shared.zl.isLandscape {
         return deviceSafeAreaInsets().left > 0 || deviceSafeAreaInsets().right > 0
     } else {
         return deviceSafeAreaInsets().top > 20
@@ -139,92 +132,101 @@ func showAlertController(title: String?, message: String?, style: ZLCustomAlertS
         .map { $0.toSystemAlertAction() }
         .forEach { alert.addAction($0) }
     
-    let presentedVC = sender ?? UIApplication.shared.keyWindow?.rootViewController
+    let presentedVC = sender ?? UIApplication.shared.zl.activeWindow?.rootViewController
     
-    if deviceIsiPad() {
+    if ZLCommonTools.deviceIsiPad() {
         alert.popoverPresentationController?.sourceView = presentedVC?.view
     }
     
     presentedVC?.zl.showAlertController(alert)
 }
 
-func canAddModel(_ model: ZLPhotoModel, currentSelectCount: Int, sender: UIViewController?, showAlert: Bool = true, selectedModels: [ZLPhotoModel]? = nil) -> Bool {
+func canAddModel(_ model: ZLPhotoModel, currentSelectModels: [ZLPhotoModel]?, sender: UIViewController?, showAlert: Bool = true) -> Bool {
+    let selModels = currentSelectModels ?? []
     let config = ZLPhotoConfiguration.default()
     
     guard config.canSelectAsset?(model.asset) ?? true else {
         return false
     }
     
+    let currentSelectCount = selModels.count
     if currentSelectCount >= config.maxSelectCount {
         if showAlert {
-            let message = String(format: localLanguageTextValue(.exceededMaxSelectCount), config.maxSelectCount)
+            let message: String
+            if config.allowSelectVideo, !config.allowSelectImage {
+                message = String(format: localLanguageTextValue(.exceededMaxVideoSelectCount), config.maxSelectCount)
+            } else {
+                message = String(format: localLanguageTextValue(.exceededMaxSelectCount), config.maxSelectCount)
+            }
             showAlertView(message, sender)
         }
         return false
     }
     
     // 检查混合选择：如果已选择了图片，不能选择视频；如果已选择了视频，不能选择图片
-    if currentSelectCount > 0, !config.allowMixSelect, let selectedModels = selectedModels {
-        let hasImage = selectedModels.contains { $0.type != .video }
-        let hasVideo = selectedModels.contains { $0.type == .video }
-        
-        if model.type == .video && hasImage {
-            // 已选择图片，不能选择视频
+    if currentSelectCount > 0, !config.allowMixSelect {
+        let hasImage = selModels.contains { !$0.isVideo }
+        let hasVideo = selModels.contains { $0.isVideo }
+        if (model.isVideo && hasImage) || (!model.isVideo && hasVideo) {
             if showAlert {
-                let message = "不支持同时上传图片和视频"
-                showAlertView(message, sender)
-            }
-            return false
-        } else if model.type != .video && hasVideo {
-            // 已选择视频，不能选择图片
-            if showAlert {
-                let message = "不支持同时上传图片和视频"
-                showAlertView(message, sender)
+                showAlertView("不支持同时上传图片和视频", sender)
             }
             return false
         }
     }
-    
+
     // 检查视频最大选择数量
-    if let selectedModels = selectedModels {
-        let videoCount = selectedModels.filter { $0.type == .video }.count
-        if videoCount >= config.maxVideoSelectCount {
-            if showAlert {
-                let message = String(format: localLanguageTextValue(.exceededMaxVideoSelectCount), config.maxVideoSelectCount)
-                showAlertView(message, sender)
-            }
-            return false
+    let videoCount = selModels.filter { $0.isVideo }.count
+    if videoCount >= config.maxVideoSelectCount {
+        if showAlert {
+            let message = String(format: localLanguageTextValue(.exceededMaxVideoSelectCount), config.maxVideoSelectCount)
+            showAlertView(message, sender)
         }
+        return false
     }
-    
+
     guard model.type == .video else {
         return true
     }
+
+    guard videoDurationIsValid(model.second, sender: sender, showAlertIfInvalid: showAlert) else {
+        return false
+    }
     
-    if model.second > config.maxSelectVideoDuration {
-        if showAlert {
+    guard config.shouldCheckVideoDataSize, let size = model.dataSize else {
+        return true
+    }
+    
+    return videoSizeIsValid(size, sender: sender, showAlertIfInvalid: showAlert)
+}
+
+func videoDurationIsValid(_ duration: ZLPhotoConfiguration.Second, sender: UIViewController?, showAlertIfInvalid: Bool = true) -> Bool {
+    let config = ZLPhotoConfiguration.default()
+    if duration > config.maxSelectVideoDuration {
+        if showAlertIfInvalid {
             let message = String(format: localLanguageTextValue(.longerThanMaxVideoDuration), config.maxSelectVideoDuration)
             showAlertView(message, sender)
         }
         return false
     }
     
-    if model.second < config.minSelectVideoDuration {
-        if showAlert {
+    if duration < config.minSelectVideoDuration {
+        if showAlertIfInvalid {
             let message = String(format: localLanguageTextValue(.shorterThanMinVideoDuration), config.minSelectVideoDuration)
             showAlertView(message, sender)
         }
         return false
     }
     
-    guard config.minSelectVideoDataSize > 0 || config.maxSelectVideoDataSize != .greatestFiniteMagnitude,
-          let size = model.dataSize else {
-        return true
-    }
+    return true
+}
+
+func videoSizeIsValid(_ size: ZLPhotoConfiguration.KBUnit, sender: UIViewController?, showAlertIfInvalid: Bool = true) -> Bool {
+    let config = ZLPhotoConfiguration.default()
     
     if size > config.maxSelectVideoDataSize {
-        if showAlert {
-            let value = Int(round(config.maxSelectVideoDataSize / 1024))
+        if showAlertIfInvalid {
+            let value = String(format: "%.2f", config.maxSelectVideoDataSize / 1024)
             let message = String(format: localLanguageTextValue(.largerThanMaxVideoDataSize), String(value))
             showAlertView(message, sender)
         }
@@ -232,8 +234,8 @@ func canAddModel(_ model: ZLPhotoModel, currentSelectCount: Int, sender: UIViewC
     }
     
     if size < config.minSelectVideoDataSize {
-        if showAlert {
-            let value = Int(round(config.minSelectVideoDataSize / 1024))
+        if showAlertIfInvalid {
+            let value = String(format: "%.2f", config.minSelectVideoDataSize / 1024)
             let message = String(format: localLanguageTextValue(.smallerThanMinVideoDataSize), String(value))
             showAlertView(message, sender)
         }
@@ -256,7 +258,7 @@ func downloadAssetIfNeed(model: ZLPhotoModel, sender: UIViewController?, complet
     let hud = ZLProgressHUD.show(timeout: ZLPhotoUIConfiguration.default().timeout)
     hud.timeoutBlock = { [weak sender] in
         showAlertView(localLanguageTextValue(.timeout), sender)
-        if let requestAssetID = requestAssetID {
+        if let requestAssetID {
             PHImageManager.default().cancelImageRequest(requestAssetID)
         }
     }
@@ -270,28 +272,8 @@ func downloadAssetIfNeed(model: ZLPhotoModel, sender: UIViewController?, complet
     })
 }
 
-/// Check if the video duration and size meet the requirements
-func videoIsMeetRequirements(model: ZLPhotoModel) -> Bool {
-    guard model.type == .video else {
-        return true
-    }
-    
-    let config = ZLPhotoConfiguration.default()
-    
-    guard config.minSelectVideoDuration...config.maxSelectVideoDuration ~= model.second else {
-        return false
-    }
-    
-    if config.minSelectVideoDataSize > 0 || config.maxSelectVideoDataSize != .greatestFiniteMagnitude,
-       let dataSize = model.dataSize,
-       !(config.minSelectVideoDataSize...config.maxSelectVideoDataSize ~= dataSize) {
-        return false
-    }
-    
-    return true
-}
-
 func ZLMainAsync(after: TimeInterval = 0, handler: @escaping (() -> Void)) {
+    nonisolated(unsafe) let handler = handler
     if after > 0 {
         DispatchQueue.main.asyncAfter(deadline: .now() + after) {
             handler()

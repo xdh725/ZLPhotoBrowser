@@ -48,31 +48,26 @@ public class ZLPhotoModel: NSObject {
     
     public var isSelected = false
     
-    private var pri_dataSize: ZLPhotoConfiguration.KBUnit?
+    private var _dataSize: ZLPhotoConfiguration.KBUnit?
     
     public var dataSize: ZLPhotoConfiguration.KBUnit? {
-        if let pri_dataSize = pri_dataSize {
-            return pri_dataSize
+        if let _dataSize {
+            return _dataSize
         }
         
         let size = ZLPhotoManager.fetchAssetSize(for: asset)
-        pri_dataSize = size
+        _dataSize = size
         
         return size
     }
     
-    private var pri_editImage: UIImage?
-    
+    private var _editImage: UIImage?
     public var editImage: UIImage? {
-        set {
-            pri_editImage = newValue
-        }
         get {
-            if let _ = editImageModel {
-                return pri_editImage
-            } else {
-                return nil
-            }
+            return editImageModel != nil ? _editImage : nil
+        }
+        set {
+            _editImage = newValue
         }
     }
     
@@ -100,10 +95,15 @@ public class ZLPhotoModel: NSObject {
         }
     }
     
-    // Content of the last edit.
+    // The content of the last edit of the image
     public var editImageModel: ZLEditImageModel?
     
     public weak var cropVC: ZLClipImageViewControllerProtocol?
+
+    // The content of the last edit of the video
+    public var editVideoModel: ZLEditVideoModel?
+
+    public var isVideo: Bool { type == .video }
     
     public init(asset: PHAsset) {
         ident = asset.localIdentifier

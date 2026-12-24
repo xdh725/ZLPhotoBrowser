@@ -48,14 +48,13 @@ class ZLPhotoPreviewController: UIViewController {
         view.delegate = self
         view.isPagingEnabled = true
         view.showsHorizontalScrollIndicator = false
-        if #available(iOS 11.0, *) {
-            view.contentInsetAdjustmentBehavior = .never
-        }
+        view.contentInsetAdjustmentBehavior = .never
         
         ZLPhotoPreviewCell.zl.register(view)
         ZLGifPreviewCell.zl.register(view)
         ZLLivePhotoPreviewCell.zl.register(view)
         ZLVideoPreviewCell.zl.register(view)
+        ZLNetVideoPreviewCell.zl.register(view)
         
         return view
     }()
@@ -76,15 +75,14 @@ class ZLPhotoPreviewController: UIViewController {
     private var navBlurView: UIVisualEffectView?
     
     private lazy var backBtn: UIButton = {
-        let btn = UIButton(type: .custom)
+        var config = UIButton.Configuration.plain()
         var image = UIImage.zl.getImage("zl_navBack")
         if isRTL() {
             image = image?.imageFlippedForRightToLeftLayoutDirection()
-            btn.imageEdgeInsets = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: -10)
-        } else {
-            btn.imageEdgeInsets = UIEdgeInsets(top: 0, left: -10, bottom: 0, right: 0)
         }
-        btn.setImage(image, for: .normal)
+        config.image = image
+        
+        let btn = UIButton(configuration: config)
         btn.addTarget(self, action: #selector(backBtnClick), for: .touchUpInside)
         return btn
     }()
@@ -135,18 +133,35 @@ class ZLPhotoPreviewController: UIViewController {
     }()
     
     private lazy var originalBtn: UIButton = {
-        let btn = createBtn(localLanguageTextValue(.originalPhoto), #selector(originalPhotoClick))
+        let normalColor = UIColor.zl.bottomToolViewBtnNormalTitleColorOfPreviewVC
+        let disabledColor = UIColor.zl.bottomToolViewBtnDisableTitleColorOfPreviewVC
+        let normalImage = UIImage.zl.getImage("zl_btn_original_circle")
+        let selectedImage = UIImage.zl.getImage("zl_btn_original_selected")
+        
+        var config = UIButton.Configuration.plain()
+        config.title = localLanguageTextValue(.originalPhoto)
+        // 图片和标题之间的间距（替代原先的 titleEdgeInsets，自动适配 RTL）
+        config.imagePadding = 5
+        // 去掉 .plain() 默认的外边距，保持与原布局一致
+        config.contentInsets = .zero
+        // 标题字体（替代原先 createBtn 里的 titleLabel?.font）
+        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var outgoing = incoming
+            outgoing.font = ZLLayout.bottomToolTitleFont
+            return outgoing
+        }
+        
+        let btn = UIButton(configuration: config)
+        btn.contentHorizontalAlignment = .leading
         btn.titleLabel?.lineBreakMode = .byCharWrapping
         btn.titleLabel?.numberOfLines = 2
-        btn.contentHorizontalAlignment = .left
-        btn.setImage(.zl.getImage("zl_btn_original_circle"), for: .normal)
-        btn.setImage(.zl.getImage("zl_btn_original_selected"), for: .selected)
-        btn.setImage(.zl.getImage("zl_btn_original_selected"), for: [.selected, .highlighted])
-        btn.adjustsImageWhenHighlighted = false
-        if isRTL() {
-            btn.titleEdgeInsets = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 5)
-        } else {
-            btn.titleEdgeInsets = UIEdgeInsets(top: 0, left: 5, bottom: 0, right: 0)
+        btn.addTarget(self, action: #selector(originalPhotoClick), for: .touchUpInside)
+        // 按状态切换图片和标题颜色（替代原先的多个 setImage / setTitleColor）
+        btn.configurationUpdateHandler = { button in
+            var updated = button.configuration
+            updated?.image = button.isSelected ? selectedImage : normalImage
+            updated?.baseForegroundColor = button.isEnabled ? normalColor : disabledColor
+            button.configuration = updated
         }
         return btn
     }()
@@ -179,6 +194,10 @@ class ZLPhotoPreviewController: UIViewController {
     private var popInteractiveTransition: ZLPhotoPreviewPopInteractiveTransition?
     
     private var orientation: UIInterfaceOrientation = .unknown
+    
+    private var isAdjustingCollectionLayout = false
+    
+    private var lastCollectionViewSize: CGSize = .zero
     
     /// 是否在点击确定时候，当未选择任何照片时候，自动选择当前index的照片
     var autoSelectCurrentIfNotSelectAnyone = true
@@ -243,12 +262,7 @@ class ZLPhotoPreviewController: UIViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         
-        var insets = UIEdgeInsets(top: 20, left: 0, bottom: 0, right: 0)
-        if #available(iOS 11.0, *) {
-            insets = self.view.safeAreaInsets
-        }
-        insets.top = max(20, insets.top)
-        
+        let insets = view.zl.owningVCRootViewModifiedSafeAreaInsets
         collectionView.frame = CGRect(
             x: -ZLPhotoPreviewController.colItemSpacing / 2,
             y: 0,
@@ -265,7 +279,7 @@ class ZLPhotoPreviewController: UIViewController {
             selectBtn.frame = CGRect(x: insets.left + 15, y: insets.top + (44 - 24) / 2, width: 24, height: 24)
         } else {
             backBtn.frame = CGRect(x: insets.left, y: insets.top, width: 60, height: 44)
-            selectBtn.frame = CGRect(x: view.zl.width - 40 - insets.right, y: insets.top + (44 - 24) / 2, width: 24, height: 24)
+            selectBtn.frame = CGRect(x: view.zl.width - insets.right - 40, y: insets.top + (44 - 24) / 2, width: 24, height: 24)
         }
         
         // 布局标题标签，显示在导航栏中间
@@ -281,23 +295,45 @@ class ZLPhotoPreviewController: UIViewController {
         
         refreshBottomViewFrame()
         
-        let ori = UIApplication.shared.statusBarOrientation
-        if ori != orientation {
+        let ori = UIApplication.shared.zl.interfaceOrientation
+        let collectionViewSize = collectionView.bounds.size
+        if !isAdjustingCollectionLayout, ori != orientation || collectionViewSize != lastCollectionViewSize {
             orientation = ori
-
-            collectionView.setContentOffset(
-                CGPoint(
-                    x: (view.zl.width + ZLPhotoPreviewController.colItemSpacing) * CGFloat(indexBeforOrientationChanged),
-                    y: 0
-                ),
-                animated: false
-            )
+            lastCollectionViewSize = collectionViewSize
+            resetCollectionViewLayoutAndOffset()
         }
     }
     
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
         super.viewWillTransition(to: size, with: coordinator)
-        collectionView.collectionViewLayout.invalidateLayout()
+        indexBeforOrientationChanged = currentIndex
+        isAdjustingCollectionLayout = true
+        
+        coordinator.animate(alongsideTransition: { [weak self] _ in
+            self?.resetCollectionViewLayoutAndOffset(width: size.width + ZLPhotoPreviewController.colItemSpacing)
+        }, completion: { [weak self] _ in
+            guard let `self` else { return }
+            self.resetCollectionViewLayoutAndOffset()
+            self.isAdjustingCollectionLayout = false
+            self.orientation = UIApplication.shared.zl.interfaceOrientation
+            self.lastCollectionViewSize = self.collectionView.bounds.size
+            self.reloadCurrentCell()
+        })
+    }
+    
+    private func resetCollectionViewLayoutAndOffset(width: CGFloat? = nil) {
+        let pageWidth = width ?? collectionView.bounds.width
+        let maxIndex = max(0, arrDataSources.count - 1)
+        indexBeforOrientationChanged = min(indexBeforOrientationChanged, maxIndex)
+        
+        UIView.performWithoutAnimation {
+            collectionView.collectionViewLayout.invalidateLayout()
+            collectionView.layoutIfNeeded()
+            collectionView.setContentOffset(
+                CGPoint(x: pageWidth * CGFloat(indexBeforOrientationChanged), y: 0),
+                animated: false
+            )
+        }
     }
     
     private func reloadCurrentCell() {
@@ -313,10 +349,7 @@ class ZLPhotoPreviewController: UIViewController {
     }
     
     private func refreshBottomViewFrame() {
-        var insets = UIEdgeInsets(top: 20, left: 0, bottom: 0, right: 0)
-        if #available(iOS 11.0, *) {
-            insets = view.safeAreaInsets
-        }
+        let insets = view.zl.owningVCRootViewModifiedSafeAreaInsets
         var bottomViewH = ZLLayout.bottomToolViewH
         
         var showSelPhotoPreview = false
@@ -339,7 +372,7 @@ class ZLPhotoPreviewController: UIViewController {
         
         let editTitle = localLanguageTextValue(.edit)
         let editBtnW = editTitle.zl.boundingRect(font: ZLLayout.bottomToolTitleFont, limitSize: CGSize(width: CGFloat.greatestFiniteMagnitude, height: 30)).width
-        editBtn.frame = CGRect(x: 15, y: btnY, width: min(btnMaxWidth, editBtnW), height: btnH)
+        editBtn.frame = CGRect(x: insets.left + 15, y: btnY, width: min(btnMaxWidth, editBtnW), height: btnH)
         
         let originalTitle = localLanguageTextValue(.originalPhoto)
         let originBtnW = originalTitle.zl.boundingRect(
@@ -348,12 +381,14 @@ class ZLPhotoPreviewController: UIViewController {
                 width: CGFloat.greatestFiniteMagnitude,
                 height: 30
             )
-        ).width + (originalBtn.currentImage?.size.width ?? 19) + 12
+        ).width + (originalBtn.configuration?.image?.size.width ?? 19) + 12
+        
+        let totalW = bottomView.zl.width - insets.left - insets.right
         let originBtnMaxW = min(btnMaxWidth, originBtnW)
-        originalBtn.frame = CGRect(x: (bottomView.zl.width - originBtnMaxW) / 2 - 5, y: btnY, width: originBtnMaxW, height: btnH)
-        let offset: CGFloat = deviceIsiPad() ? 4 : 0
+        originalBtn.frame = CGRect(x: (totalW - originBtnMaxW) / 2 + insets.left - 5, y: btnY, width: originBtnMaxW, height: btnH)
+        let offset: CGFloat = ZLCommonTools.deviceIsiPad() ? 4 : 0
         originalLabel.frame = CGRect(
-            x: (bottomView.zl.width - btnMaxWidth) / 2 - 5,
+            x: (totalW - btnMaxWidth) / 2 + insets.left - 5,
             y: originalBtn.zl.bottom-offset,
             width: btnMaxWidth,
             height: originalLabel.font.lineHeight
@@ -364,14 +399,11 @@ class ZLPhotoPreviewController: UIViewController {
                 font: ZLLayout.bottomToolTitleFont,
                 limitSize: CGSize(width: CGFloat.greatestFiniteMagnitude, height: 30)
             ).width + 20
-        doneBtn.frame = CGRect(x: bottomView.bounds.width - doneBtnW - 15, y: btnY, width: doneBtnW, height: btnH)
+        doneBtn.frame = CGRect(x: bottomView.bounds.width - insets.right - doneBtnW - 15, y: btnY, width: doneBtnW, height: btnH)
     }
     
     private func setupUI() {
         view.backgroundColor = .zl.previewVCBgColor
-        if #unavailable(iOS 11.0) {
-            automaticallyAdjustsScrollViewInsets = false
-        }
         
         let config = ZLPhotoConfiguration.default()
         let uiConfig = ZLPhotoUIConfiguration.default()
@@ -496,6 +528,8 @@ class ZLPhotoPreviewController: UIViewController {
             
             if let cell = cell as? ZLVideoPreviewCell {
                 self.hideNavView = cell.isPlaying
+            } else if let cell = cell as? ZLNetVideoPreviewCell {
+                self.hideNavView = cell.isPlaying
             } else {
                 self.hideNavView = false
             }
@@ -529,12 +563,12 @@ class ZLPhotoPreviewController: UIViewController {
         let config = ZLPhotoConfiguration.default()
         let currentModel = arrDataSources[currentIndex]
         
-        if /*(!config.allowMixSelect && currentModel.type == .video) ||*/
-            (!config.showSelectBtnWhenSingleSelect && config.maxSelectCount == 1) {
+        if (!config.showSelectBtnWhenSingleSelect && config.maxSelectCount == 1) {
             selectBtn.isHidden = true
         } else {
             selectBtn.isHidden = false
         }
+        
         selectBtn.isSelected = arrDataSources[currentIndex].isSelected
         resetIndexLabelStatus()
         
@@ -555,14 +589,19 @@ class ZLPhotoPreviewController: UIViewController {
         refreshBottomViewFrame()
         
         var hideEditBtn = true
-        if selCount < config.maxSelectCount || nav.arrSelectedModels.contains(where: { $0 == currentModel }) {
+        var passMixSelectCondition = true
+        if !config.allowMixSelect, !nav.arrSelectedModels.isEmpty {
+            let isSelectVideo = nav.arrSelectedModels.first?.isVideo ?? false
+            passMixSelectCondition = isSelectVideo == currentModel.isVideo
+        }
+        
+        if passMixSelectCondition, selCount < config.maxSelectCount || nav.arrSelectedModels.contains(where: { $0 == currentModel }) {
             if config.allowEditImage,
                currentModel.type == .image || (currentModel.type == .gif && !config.allowSelectGif) || (currentModel.type == .livePhoto && !config.allowSelectLivePhoto) {
                 hideEditBtn = false
             }
             if config.allowEditVideo,
-               currentModel.type == .video,
-               selCount == 0 || (selCount == 1 && nav.arrSelectedModels.first == currentModel) {
+               currentModel.type == .video {
                 hideEditBtn = false
             }
         }
@@ -641,10 +680,7 @@ class ZLPhotoPreviewController: UIViewController {
             
             resetSubviewStatus()
         } else {
-            let config = ZLPhotoConfiguration.default()
-            let currentSelectCount = nav.arrSelectedModels.count
-            
-            if !canAddModel(currentModel, currentSelectCount: currentSelectCount, sender: self, selectedModels: nav.arrSelectedModels) {
+            if !canAddModel(currentModel, currentSelectModels: nav.arrSelectedModels, sender: self) {
                 return
             }
             
@@ -674,16 +710,16 @@ class ZLPhotoPreviewController: UIViewController {
         let hud = ZLProgressHUD(style: uiConfig.hudStyle)
         hud.timeoutBlock = { [weak self] in
             showAlertView(localLanguageTextValue(.timeout), self)
-            if let requestAssetID = requestAssetID {
+            if let requestAssetID {
                 PHImageManager.default().cancelImageRequest(requestAssetID)
             }
         }
         
         if model.type == .image || (!config.allowSelectGif && model.type == .gif) || (!config.allowSelectLivePhoto && model.type == .livePhoto) {
-            hud.show(timeout: ZLPhotoUIConfiguration.default().timeout)
+            hud.show(in: view.window, timeout: ZLPhotoUIConfiguration.default().timeout)
             requestAssetID = ZLPhotoManager.fetchImage(for: model.asset, size: model.previewSize) { [weak self] image, isDegraded in
                 if !isDegraded {
-                    if let image = image {
+                    if let image {
                         self?.showEditImageVC(image: image)
                     } else {
                         showAlertView(localLanguageTextValue(.imageLoadFailed), self)
@@ -696,7 +732,7 @@ class ZLPhotoPreviewController: UIViewController {
             // fetch avasset
             requestAssetID = ZLPhotoManager.fetchAVAsset(forVideo: model.asset) { [weak self] avAsset, _ in
                 hud.hide()
-                if let avAsset = avAsset {
+                if let avAsset {
                     self?.showEditVideoVC(model: model, avAsset: avAsset)
                 } else {
                     showAlertView(localLanguageTextValue(.timeout), self)
@@ -731,7 +767,7 @@ class ZLPhotoPreviewController: UIViewController {
             selPhotoPreview?.removeSelModel(model: currentModel)
             resetSubviewStatus()
             let index = uiConfig.sortAscending ? arrDataSources.lastIndex { $0 == currentModel } : arrDataSources.firstIndex { $0 == currentModel }
-            if let index = index {
+            if let index {
                 collectionView.reloadItems(at: [IndexPath(row: index, section: 0)])
             }
         }
@@ -745,8 +781,10 @@ class ZLPhotoPreviewController: UIViewController {
         
         func callbackBeforeDone() {
             if let block = ZLPhotoConfiguration.default().operateBeforeDoneAction {
-                block(self) { [weak nav] in
-                    nav?.selectImageBlock?()
+                block(self, nav.arrSelectedModels) { [weak nav] shouldContinue in
+                    if shouldContinue {
+                        nav?.selectImageBlock?()
+                    }
                 }
             } else {
                 nav.selectImageBlock?()
@@ -760,7 +798,7 @@ class ZLPhotoPreviewController: UIViewController {
             return
         }
         
-        guard canAddModel(currentModel, currentSelectCount: nav.arrSelectedModels.count, sender: self, selectedModels: nav.arrSelectedModels) else {
+        guard canAddModel(currentModel, currentSelectModels: nav.arrSelectedModels, sender: self) else {
             return
         }
         
@@ -850,6 +888,8 @@ class ZLPhotoPreviewController: UIViewController {
         let cell = collectionView.cellForItem(at: IndexPath(row: currentIndex, section: 0))
         if let cell = cell as? ZLVideoPreviewCell, cell.isPlaying {
             hideNavView = true
+        } else if let cell = cell as? ZLNetVideoPreviewCell, cell.isPlaying {
+            hideNavView = true
         }
         navView.isHidden = hideNavView
         bottomView.isHidden = showBottomViewAndSelectBtn ? hideNavView : true
@@ -885,29 +925,34 @@ class ZLPhotoPreviewController: UIViewController {
     }
     
     private func showEditVideoVC(model: ZLPhotoModel, avAsset: AVAsset) {
+        let config = ZLPhotoConfiguration.default()
         let nav = navigationController as? ZLImageNavController
-        let vc = ZLEditVideoViewController(avAsset: avAsset)
+        let vc = ZLEditVideoViewController(avAsset: avAsset, assetDataSize: model.dataSize, editModel: model.editVideoModel)
         vc.modalPresentationStyle = .fullScreen
         
-        vc.editFinishBlock = { [weak self, weak nav] url in
-            if let url = url {
-                ZLPhotoManager.saveVideoToAlbum(url: url) { [weak self, weak nav] error, asset in
-                    if error == nil, let asset {
-                        let m = ZLPhotoModel(asset: asset)
-                        nav?.arrSelectedModels.removeAll()
-                        nav?.arrSelectedModels.append(m)
-                        ZLPhotoConfiguration.default().didSelectAsset?(asset)
-                        self?.doneBtnClick()
-                    } else {
-                        showAlertView(localLanguageTextValue(.saveVideoError), self)
-                    }
-                }
-            } else {
-                nav?.arrSelectedModels.removeAll()
-                nav?.arrSelectedModels.append(model)
-                ZLPhotoConfiguration.default().didSelectAsset?(model.asset)
-                self?.doneBtnClick()
+        vc.editFinishBlock = { [weak self, weak nav] editModel in
+            guard let `self` = self else { return }
+            
+            model.editVideoModel = editModel
+            
+            // 单选，且不显示选择按钮的情况下，编辑后直接返回结果
+            if config.maxSelectCount == 1,
+               !config.showSelectBtnWhenSingleSelect {
+                self.doneBtnClick()
+                return
             }
+            
+            if nav?.arrSelectedModels.contains(where: { $0 == model }) == false {
+                model.isSelected = true
+                nav?.arrSelectedModels.append(model)
+                config.didSelectAsset?(model.asset)
+                self.resetSubviewStatus()
+                self.selPhotoPreview?.addSelModel(model: model)
+            } else {
+                self.selPhotoPreview?.refreshCell(for: model)
+            }
+            
+            self.collectionView.reloadItems(at: [IndexPath(row: self.currentIndex, section: 0)])
         }
         
         present(vc, animated: false, completion: nil)
@@ -932,7 +977,7 @@ extension ZLPhotoPreviewController: UINavigationControllerDelegate {
 
 extension ZLPhotoPreviewController {
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        guard scrollView == collectionView else {
+        guard scrollView == collectionView, !isAdjustingCollectionLayout else {
             return
         }
         
@@ -1030,11 +1075,27 @@ extension ZLPhotoPreviewController: UICollectionViewDataSource, UICollectionView
             
             baseCell = cell
         } else if config.allowSelectVideo, model.type == .video {
-            let cell = collectionView.dequeueReusableCell(withReuseIdentifier: ZLVideoPreviewCell.zl.identifier, for: indexPath) as! ZLVideoPreviewCell
-            
-            cell.model = model
-            
-            baseCell = cell
+            if let url = model.editVideoModel?.url {
+                let cell = collectionView.dequeueReusableCell(withReuseIdentifier: ZLNetVideoPreviewCell.zl.identifier, for: indexPath) as! ZLNetVideoPreviewCell
+                
+                cell.configureCell(videoURL: url, httpHeader: nil) {
+                    (
+                        image: model.editVideoModel?.coverImage,
+                        size: CGSize(
+                            width: model.asset.pixelWidth,
+                            height: model.asset.pixelHeight
+                        )
+                    )
+                }
+                
+                baseCell = cell
+            } else {
+                let cell = collectionView.dequeueReusableCell(withReuseIdentifier: ZLVideoPreviewCell.zl.identifier, for: indexPath) as! ZLVideoPreviewCell
+                
+                cell.model = model
+                
+                baseCell = cell
+            }
         } else {
             let cell = collectionView.dequeueReusableCell(withReuseIdentifier: ZLPhotoPreviewCell.zl.identifier, for: indexPath) as! ZLPhotoPreviewCell
 
@@ -1388,14 +1449,20 @@ class ZLPhotoPreviewSelectedViewCell: UICollectionViewCell {
         }
         
         if model.type == .video {
-            tagImageView.isHidden = true
-            tagLabel.isHidden = false
-            let duration = model.duration
-            if !duration.isEmpty {
-                tagLabel.text = duration
+            if model.editVideoModel != nil {
+                tagImageView.isHidden = false
+                tagImageView.image = .zl.getImage("zl_editImage_tag")
+                tagLabel.isHidden = true
             } else {
-                // 如果 model.duration 为空，从 PHAsset 获取
-                tagLabel.text = ZLCommonTools.formatVideoDuration(model.asset.duration)
+                tagImageView.isHidden = true
+                tagLabel.isHidden = false
+                let duration = model.duration
+                if !duration.isEmpty {
+                    tagLabel.text = duration
+                } else {
+                    // 如果 model.duration 为空，从 PHAsset 获取
+                    tagLabel.text = ZLCommonTools.formatVideoDuration(model.asset.duration)
+                }
             }
         } else if ZLPhotoConfiguration.default().allowSelectGif, model.type == .gif {
             tagImageView.isHidden = true
@@ -1406,7 +1473,7 @@ class ZLPhotoPreviewSelectedViewCell: UICollectionViewCell {
             tagImageView.image = .zl.getImage("zl_livePhoto")
             tagLabel.isHidden = true
         } else {
-            if let _ = model.editImage {
+            if model.editImage != nil {
                 tagImageView.isHidden = false
                 tagImageView.image = .zl.getImage("zl_editImage_tag")
             } else {
@@ -1418,8 +1485,10 @@ class ZLPhotoPreviewSelectedViewCell: UICollectionViewCell {
         imageIdentifier = model.ident
         imageView.image = nil
         
-        if let ei = model.editImage {
-            imageView.image = ei
+        if let editImage = model.editImage {
+            imageView.image = editImage
+        } else if let editVideoModel = model.editVideoModel {
+            imageView.image = editVideoModel.coverImage
         } else {
             imageRequestID = ZLPhotoManager.fetchImage(for: model.asset, size: size, completion: { [weak self] image, _ in
                 if self?.imageIdentifier == self?.model.ident {

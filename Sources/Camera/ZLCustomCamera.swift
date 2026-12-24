@@ -99,11 +99,13 @@ open class ZLCustomCamera: UIViewController {
     }()
     
     public lazy var retakeBtn: ZLEnlargeButton = {
-        let btn = ZLEnlargeButton(type: .custom)
-        btn.setImage(.zl.getImage("zl_retake"), for: .normal)
+        var config = UIButton.Configuration.plain()
+        config.image = .zl.getImage("zl_retake")
+        config.contentInsets = .zero
+        
+        let btn = ZLEnlargeButton(configuration: config)
         btn.addTarget(self, action: #selector(retakeBtnClick), for: .touchUpInside)
         btn.isHidden = true
-        btn.adjustsImageWhenHighlighted = false
         btn.enlargeInset = 30
         return btn
     }()
@@ -122,31 +124,44 @@ open class ZLCustomCamera: UIViewController {
     }()
     
     public lazy var dismissBtn: ZLEnlargeButton = {
-        let btn = ZLEnlargeButton(type: .custom)
-        btn.setImage(.zl.getImage("zl_camera_close"), for: .normal)
+        var config = UIButton.Configuration.plain()
+        config.image = .zl.getImage("zl_camera_close")
+        config.contentInsets = .zero
+        
+        let btn = ZLEnlargeButton(configuration: config)
         btn.addTarget(self, action: #selector(dismissBtnClick), for: .touchUpInside)
-        btn.adjustsImageWhenHighlighted = false
         btn.enlargeInset = 30
         return btn
     }()
     
     public lazy var flashBtn: ZLEnlargeButton = {
-        let btn = ZLEnlargeButton(type: .custom)
-        btn.setImage(.zl.getImage("zl_flash_off"), for: .normal)
-        btn.setImage(.zl.getImage("zl_flash_on"), for: .selected)
+        let offImage = UIImage.zl.getImage("zl_flash_off")
+        let onImage = UIImage.zl.getImage("zl_flash_on")
+        
+        var config = UIButton.Configuration.plain()
+        config.contentInsets = .zero
+        
+        let btn = ZLEnlargeButton(configuration: config)
         btn.addTarget(self, action: #selector(flashBtnClick), for: .touchUpInside)
-        btn.adjustsImageWhenHighlighted = false
         btn.enlargeInset = 30
+        // 按选中状态切换图片（替代原先按 .normal / .selected 的 setImage）
+        btn.configurationUpdateHandler = { button in
+            var updated = button.configuration
+            updated?.image = button.isSelected ? onImage : offImage
+            button.configuration = updated
+        }
         return btn
     }()
     
     public lazy var switchCameraBtn: ZLEnlargeButton = {
         let cameraCount = AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInWideAngleCamera], mediaType: .video, position: .unspecified).devices.count
         
-        let btn = ZLEnlargeButton(type: .custom)
-        btn.setImage(.zl.getImage("zl_toggle_camera"), for: .normal)
+        var config = UIButton.Configuration.plain()
+        config.image = .zl.getImage("zl_toggle_camera")
+        config.contentInsets = .zero
+        
+        let btn = ZLEnlargeButton(configuration: config)
         btn.addTarget(self, action: #selector(switchCameraBtnClick), for: .touchUpInside)
-        btn.adjustsImageWhenHighlighted = false
         btn.enlargeInset = 30
         btn.isHidden = !cameraConfig.allowSwitchCamera || cameraCount <= 1
         return btn
@@ -179,11 +194,11 @@ open class ZLCustomCamera: UIViewController {
     
     private var orientation: AVCaptureVideoOrientation = .portrait
     
-    private var torchDevice = AVCaptureDevice.default(for: .video)
+    nonisolated(unsafe) private var torchDevice = AVCaptureDevice.default(for: .video)
     
     private let sessionQueue = DispatchQueue(label: "com.zl.camera.sessionQueue")
     
-    private let session = AVCaptureSession()
+    nonisolated(unsafe) private let session = AVCaptureSession()
     
     private var videoInput: AVCaptureDeviceInput?
     
@@ -217,6 +232,8 @@ open class ZLCustomCamera: UIViewController {
     
     private var isCapturePending = false
     
+    private var shouldRestartSessionAfterBecomeActive = false
+    
     private lazy var focusCursorTapGes: UITapGestureRecognizer = {
         let tap = UITapGestureRecognizer()
         tap.addTarget(self, action: #selector(adjustFocusPoint))
@@ -244,7 +261,7 @@ open class ZLCustomCamera: UIViewController {
         cameraConfig.tapToRecordVideo && !cameraConfig.allowTakePhoto
     }
     
-    private lazy var cameraConfig = ZLPhotoConfiguration.default().cameraConfiguration
+    nonisolated(unsafe) private var cameraConfig = ZLPhotoConfiguration.default().cameraConfiguration
     
     private lazy var willCaptureBlock = cameraConfig.willCaptureBlock
     
@@ -257,7 +274,7 @@ open class ZLCustomCamera: UIViewController {
     
     // 仅支持竖屏
     override public var supportedInterfaceOrientations: UIInterfaceOrientationMask {
-        deviceIsiPhone() ? .portrait : .all
+        ZLCommonTools.deviceIsiPhone() ? .portrait : .all
     }
     
     override public var prefersStatusBarHidden: Bool {
@@ -377,10 +394,7 @@ open class ZLCustomCamera: UIViewController {
         guard shouldLayout else { return }
         shouldLayout = false
         
-        var insets = UIEdgeInsets(top: 20, left: 0, bottom: 0, right: 0)
-        if #available(iOS 11.0, *) {
-            insets = self.view.safeAreaInsets
-        }
+        let insets = view.zl.owningVCRootViewModifiedSafeAreaInsets
         
         let cameraRatio: CGFloat = 16 / 9
         let layerH = min(view.zl.width * cameraRatio, view.zl.height)
@@ -512,7 +526,7 @@ open class ZLCustomCamera: UIViewController {
         
         if motionManager?.isDeviceMotionAvailable == true {
             motionManager?.startDeviceMotionUpdates(to: .main, withHandler: { motion, _ in
-                if let motion = motion {
+                if let motion {
                     self.handleDeviceMotion(motion)
                 }
             })
@@ -559,7 +573,7 @@ open class ZLCustomCamera: UIViewController {
         self.movieFileOutput = movieFileOutput
         
         // 添加视频输入
-        if let videoInput = videoInput, session.canAddInput(videoInput) {
+        if let videoInput, session.canAddInput(videoInput) {
             session.addInput(videoInput)
         }
         // 添加音频输入
@@ -587,13 +601,14 @@ open class ZLCustomCamera: UIViewController {
         
         cameraConfigureFinish = true
         
+        nonisolated(unsafe) let initialCamera = camera
         sessionQueue.async {
-            self.setInitialZoomFactor(for: camera)
+            self.setInitialZoomFactor(for: initialCamera)
             self.session.startRunning()
         }
     }
 
-    private func setInitialZoomFactor(for device: AVCaptureDevice) {
+    nonisolated private func setInitialZoomFactor(for device: AVCaptureDevice) {
         guard isWideCameraEnabled() else { return }
         do {
             try device.lockForConfiguration()
@@ -604,7 +619,7 @@ open class ZLCustomCamera: UIViewController {
         }
     }
     
-    private func findFirstDevice(ofTypes types: [AVCaptureDevice.DeviceType], in session: AVCaptureDevice.DiscoverySession) -> AVCaptureDevice? {
+    nonisolated private func findFirstDevice(ofTypes types: [AVCaptureDevice.DeviceType], in session: AVCaptureDevice.DiscoverySession) -> AVCaptureDevice? {
         for type in types {
             if let device = session.devices.first(where: { $0.deviceType == type }) {
                 return device
@@ -613,7 +628,7 @@ open class ZLCustomCamera: UIViewController {
         return nil
     }
     
-    private func refreshSessionPreset(device: AVCaptureDevice) {
+    nonisolated private func refreshSessionPreset(device: AVCaptureDevice) {
         func setSessionPreset(_ preset: AVCaptureSession.Preset) {
             guard session.sessionPreset != preset else {
                 return
@@ -630,12 +645,12 @@ open class ZLCustomCamera: UIViewController {
         }
     }
     
-    private func getCamera(position: AVCaptureDevice.Position) -> AVCaptureDevice? {
+    nonisolated private func getCamera(position: AVCaptureDevice.Position) -> AVCaptureDevice? {
         let deviceTypes: [AVCaptureDevice.DeviceType] = [.builtInWideAngleCamera]
         var extendedDeviceTypes: [AVCaptureDevice.DeviceType] = []
         let allDeviceTypes: [AVCaptureDevice.DeviceType]
         
-        if #available(iOS 13.0, *), cameraConfig.enableWideCameras {
+        if cameraConfig.enableWideCameras {
             extendedDeviceTypes = [.builtInTripleCamera, .builtInDualWideCamera, .builtInDualCamera]
             allDeviceTypes = deviceTypes + extendedDeviceTypes
         } else {
@@ -711,9 +726,9 @@ open class ZLCustomCamera: UIViewController {
     
     private func addNotification() {
         NotificationCenter.default.addObserver(self, selector: #selector(appWillResignActive), name: UIApplication.willResignActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(appDidBecomeActive), name: UIApplication.didBecomeActiveNotification, object: nil)
         
         if cameraConfig.allowRecordVideo {
-            NotificationCenter.default.addObserver(self, selector: #selector(appDidBecomeActive), name: UIApplication.didBecomeActiveNotification, object: nil)
             NotificationCenter.default.addObserver(self, selector: #selector(handleAudioSessionInterruption), name: AVAudioSession.interruptionNotification, object: nil)
         }
     }
@@ -816,7 +831,16 @@ open class ZLCustomCamera: UIViewController {
 
     @objc private func appWillResignActive() {
         if session.isRunning {
-            dismiss(animated: true, completion: nil)
+            if cameraConfig.dismissWhenAppResignActive {
+                dismiss(animated: true) {
+                    self.cancelBlock?()
+                }
+            } else {
+                shouldRestartSessionAfterBecomeActive = true
+                sessionQueue.async {
+                    self.session.stopRunning()
+                }
+            }
         }
         if videoURL != nil, let player = recordVideoPlayerLayer?.player {
             player.pause()
@@ -824,6 +848,12 @@ open class ZLCustomCamera: UIViewController {
     }
     
     @objc private func appDidBecomeActive() {
+        if shouldRestartSessionAfterBecomeActive {
+            shouldRestartSessionAfterBecomeActive = false
+            sessionQueue.async {
+                self.session.startRunning()
+            }
+        }
         if videoURL != nil, let player = recordVideoPlayerLayer?.player {
             player.play()
         }
@@ -859,7 +889,7 @@ open class ZLCustomCamera: UIViewController {
         takedImage = nil
         stopRecordAnimation()
         cameraConfig.overlayView?.isHidden = false
-        if let videoURL = videoURL {
+        if let videoURL {
             recordVideoPlayerLayer?.player?.pause()
             recordVideoPlayerLayer?.player = nil
             recordVideoPlayerLayer?.isHidden = true
@@ -955,7 +985,7 @@ open class ZLCustomCamera: UIViewController {
     
     // 点击拍照
     @objc private func takePicture() {
-        if let willCaptureBlock = willCaptureBlock {
+        if let willCaptureBlock {
             guard !isCapturePending else { return }
             isCapturePending = true
             
@@ -987,12 +1017,7 @@ open class ZLCustomCamera: UIViewController {
             connection?.isVideoMirrored = ZLPhotoConfiguration.default().cameraConfiguration.isVideoMirrored
         }
         
-        let settingFormat: [String: Any]
-        if #available(iOS 11.0, *) {
-            settingFormat = [AVVideoCodecKey: AVVideoCodecType.jpeg]
-        } else {
-            settingFormat = [AVVideoCodecKey: AVVideoCodecJPEG]
-        }
+        let settingFormat: [String: Any] = [AVVideoCodecKey: AVVideoCodecType.jpeg]
         let setting = AVCapturePhotoSettings(format: settingFormat)
         if videoInput?.device.hasFlash == true, flashBtn.isSelected {
             setting.flashMode = .on
@@ -1098,24 +1123,17 @@ open class ZLCustomCamera: UIViewController {
         pinch.scale = 1
     }
     
-    private func isWideCameraEnabled() -> Bool {
-        if #available(iOS 13.0, *) {
-            return cameraConfig.enableWideCameras
-        } else {
-            return false
-        }
+    nonisolated private func isWideCameraEnabled() -> Bool {
+        cameraConfig.enableWideCameras
     }
     
     private func getMaxZoomFactor() -> CGFloat {
         guard let device = videoInput?.device else {
             return 1
         }
-        if #available(iOS 11.0, *) {
-            let factor = isWideCameraEnabled() ? device.zl.defaultZoomFactor : 1
-            return min(15 * factor, device.maxAvailableVideoZoomFactor)
-        } else {
-            return min(15, device.activeFormat.videoMaxZoomFactor)
-        }
+        
+        let factor = isWideCameraEnabled() ? device.zl.defaultZoomFactor : 1
+        return min(15 * factor, device.maxAvailableVideoZoomFactor)
     }
     
     private func setVideoZoomFactor(_ zoomFactor: CGFloat) {
@@ -1124,7 +1142,7 @@ open class ZLCustomCamera: UIViewController {
         }
         do {
             try device.lockForConfiguration()
-            if #available(iOS 11.0, *), isWideCameraEnabled() {
+            if isWideCameraEnabled() {
                 let minZoomFactor = device.minAvailableVideoZoomFactor
                 let clampedZoomFactor = max(minZoomFactor, min(zoomFactor, getMaxZoomFactor()))
                 device.videoZoomFactor = clampedZoomFactor
@@ -1203,7 +1221,7 @@ open class ZLCustomCamera: UIViewController {
     }
     
     private func startRecord(shouldScheduleStop: Bool = false) {
-        if let willCaptureBlock = willCaptureBlock {
+        if let willCaptureBlock {
             guard !isCapturePending else { return }
             isCapturePending = true
             // Pass information about current capture state.
@@ -1244,13 +1262,12 @@ open class ZLCustomCamera: UIViewController {
             connection?.videoOrientation = cacheVideoOrientation
         }
         
-        if let connection = connection, connection.isVideoStabilizationSupported, videoInput?.device.position == .back {
+        if let connection, connection.isVideoStabilizationSupported, videoInput?.device.position == .back {
             connection.preferredVideoStabilizationMode = cameraConfig.videoStabilizationMode
         }
         
         // 解决不同系统版本,因为录制视频编码导致安卓端无法播放的问题
-        if #available(iOS 11.0, *),
-           movieFileOutput.availableVideoCodecTypes.contains(cameraConfig.videoCodecType),
+        if movieFileOutput.availableVideoCodecTypes.contains(cameraConfig.videoCodecType),
            let connection = connection {
             let outputSettings = [AVVideoCodecKey: cameraConfig.videoCodecType]
             movieFileOutput.setOutputSettings(outputSettings, for: connection)
@@ -1372,7 +1389,7 @@ open class ZLCustomCamera: UIViewController {
     }
 }
 
-extension ZLCustomCamera: AVCapturePhotoCaptureDelegate {
+extension ZLCustomCamera: @preconcurrency AVCapturePhotoCaptureDelegate {
     public func photoOutput(_ output: AVCapturePhotoOutput, willCapturePhotoFor resolvedSettings: AVCaptureResolvedPhotoSettings) {
         ZLMainAsync {
             let animation = ZLAnimationUtils.animation(type: .fade, fromValue: 0, toValue: 1, duration: 0.25)
@@ -1380,24 +1397,8 @@ extension ZLCustomCamera: AVCapturePhotoCaptureDelegate {
         }
     }
     
-    @available(iOS 11.0, *)
     public func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: (any Error)?) {
         handlePhotoOutputData(photo.fileDataRepresentation(), isError: error != nil)
-    }
-    
-    public func photoOutput(
-        _ output: AVCapturePhotoOutput,
-        didFinishProcessingPhoto photoSampleBuffer: CMSampleBuffer?,
-        previewPhoto previewPhotoSampleBuffer: CMSampleBuffer?,
-        resolvedSettings: AVCaptureResolvedPhotoSettings,
-        bracketSettings: AVCaptureBracketedStillImageSettings?,
-        error: Error?
-    ) {
-        var data: Data?
-        if let photoSampleBuffer {
-            data = AVCapturePhotoOutput.jpegPhotoDataRepresentation(forJPEGSampleBuffer: photoSampleBuffer, previewPhotoSampleBuffer: previewPhotoSampleBuffer)
-        }
-        handlePhotoOutputData(data, isError: photoSampleBuffer == nil || error != nil)
     }
     
     private func handlePhotoOutputData(_ data: Data?, isError: Bool) {
@@ -1426,7 +1427,7 @@ extension ZLCustomCamera: AVCapturePhotoCaptureDelegate {
     }
 }
 
-extension ZLCustomCamera: AVCaptureFileOutputRecordingDelegate {
+extension ZLCustomCamera: @preconcurrency AVCaptureFileOutputRecordingDelegate {
     public func fileOutput(_ output: AVCaptureFileOutput, didStartRecordingTo fileURL: URL, from connections: [AVCaptureConnection]) {
         /*
          recordLongGes?.state != .possible这个判断是为了防止在按钮上快速拖拽一下，然后手指马上离开
@@ -1497,14 +1498,14 @@ extension ZLCustomCamera: AVCaptureFileOutputRecordingDelegate {
             
             // 拼接视频
             if self.recordURLs.count > 1 {
-                let hud = ZLProgressHUD.show(toast: .processing)
-                ZLVideoManager.mergeVideos(fileURLs: self.recordURLs) { [weak self] url, error in
+                let hud = ZLProgressHUD.show(toast: .processing, in: self.view.window)
+                ZLVideoManager.mergeVideos(fileURLs: self.recordURLs) { [weak self = self] url, error in
                     hud.hide()
                     
-                    if let url = url, error == nil {
+                    if let url, error == nil {
                         self?.videoURL = url
                         self?.playRecordVideo(fileURL: url)
-                    } else if let error = error {
+                    } else if let error {
                         self?.videoURL = nil
                         showAlertView(error.localizedDescription, self)
                     }
@@ -1524,7 +1525,7 @@ extension ZLCustomCamera: AVCaptureFileOutputRecordingDelegate {
     }
 }
 
-extension ZLCustomCamera: CAAnimationDelegate {
+extension ZLCustomCamera: @preconcurrency CAAnimationDelegate {
     public func animationDidStop(_ anim: CAAnimation, finished flag: Bool) {
         if anim is CAAnimationGroup {
             focusCursorView.alpha = 0

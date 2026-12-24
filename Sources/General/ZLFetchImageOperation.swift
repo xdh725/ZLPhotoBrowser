@@ -114,6 +114,25 @@ class ZLFetchImageOperation: Operation, @unchecked Sendable {
             return
         }
         
+        // 存在编辑的视频
+        if let url = model.editVideoModel?.url {
+            ZLPhotoManager.saveVideoToAlbum(url: url) { [weak self] error, asset in
+                guard let asset else {
+                    self?.completion(nil, nil)
+                    self?.fetchFinish()
+                    return
+                }
+                
+                let newVideoModel = ZLPhotoModel(asset: asset)
+                self?.fetchImage(for: newVideoModel) { image in
+                    self?.completion(image, asset)
+                    self?.fetchFinish()
+                }
+            }
+            
+            return
+        }
+        
         if ZLPhotoConfiguration.default().allowSelectGif, model.type == .gif {
             requestImageID = ZLPhotoManager.fetchOriginalImageData(for: model.asset) { [weak self] data, _, isDegraded in
                 if !isDegraded {
@@ -125,20 +144,25 @@ class ZLFetchImageOperation: Operation, @unchecked Sendable {
             return
         }
         
+        fetchImage(for: model) { [weak self] image in
+            self?.completion(image, nil)
+            self?.fetchFinish()
+        }
+    }
+    
+    private func fetchImage(for model: ZLPhotoModel, completion: @escaping ((UIImage?) -> Void)) {
         if isOriginal {
             requestImageID = ZLPhotoManager.fetchOriginalImage(for: model.asset, progress: progress) { [weak self] image, isDegraded in
                 if !isDegraded {
                     zl_debugPrint("---- 原图加载完成 \(String(describing: self?.isCancelled))")
-                    self?.completion(image?.zl.fixOrientation(), nil)
-                    self?.fetchFinish()
+                    completion(image?.zl.fixOrientation())
                 }
             }
         } else {
             requestImageID = ZLPhotoManager.fetchImage(for: model.asset, size: model.previewSize, progress: progress) { [weak self] image, isDegraded in
                 if !isDegraded {
                     zl_debugPrint("---- 加载完成 isCancelled: \(String(describing: self?.isCancelled))")
-                    self?.completion(self?.scaleImage(image?.zl.fixOrientation()), nil)
-                    self?.fetchFinish()
+                    completion(self?.scaleImage(image?.zl.fixOrientation()))
                 }
             }
         }
@@ -155,23 +179,35 @@ class ZLFetchImageOperation: Operation, @unchecked Sendable {
     }
     
     private func scaleImage(_ image: UIImage?) -> UIImage? {
-        guard let i = image else {
+        guard let image else { return nil }
+        
+        let mUnit: CGFloat = 1024 * 1024
+        guard let data = image.jpegData(compressionQuality: 1), data.count >= Int(0.2 * mUnit) else {
+            return image
+        }
+        
+        if let data = heifData(from: image, quality: 0.5) {
+            return UIImage(data: data) ?? image
+        }
+        return image
+    }
+    
+    private func heifData(from image: UIImage, quality: CGFloat) -> Data? {
+        guard let cgImage = image.cgImage else {
             return nil
         }
-        guard let data = i.jpegData(compressionQuality: 1) else {
-            return i
-        }
-        let mUnit: CGFloat = 1024 * 1024
         
-        if data.count < Int(0.2 * mUnit) {
-            return i
+        let data = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(data, AVFileType.heic as CFString, 1, nil) else {
+            return nil
         }
-        let scale: CGFloat = (data.count > Int(mUnit) ? 0.6 : 0.8)
         
-        guard let d = i.jpegData(compressionQuality: scale) else {
-            return i
+        let options: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: quality]
+        CGImageDestinationAddImage(dest, cgImage, options as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else {
+            return nil
         }
-        return UIImage(data: d)
+        return data as Data
     }
     
     private func fetchFinish() {

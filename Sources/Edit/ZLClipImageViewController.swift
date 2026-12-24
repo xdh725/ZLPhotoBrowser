@@ -103,9 +103,7 @@ open class ZLClipImageViewController: UIViewController, ZLClipImageViewControlle
         view.alwaysBounceHorizontal = true
         view.showsVerticalScrollIndicator = false
         view.showsHorizontalScrollIndicator = false
-        if #available(iOS 11.0, *) {
-            view.contentInsetAdjustmentBehavior = .never
-        }
+        view.contentInsetAdjustmentBehavior = .never
         view.delegate = self
         return view
     }()
@@ -121,7 +119,7 @@ open class ZLClipImageViewController: UIViewController, ZLClipImageViewControlle
     }()
     
     private lazy var overlayView: ZLClipOverlayView = {
-        let view = ZLClipOverlayView(frame: view.frame)
+        let view = ZLClipOverlayView(frame: .zero)
         view.isUserInteractionEnabled = false
         view.isCircle = selectedRatio.isCircle
         if selectedRatio.title == "user_avatar" {
@@ -155,9 +153,11 @@ open class ZLClipImageViewController: UIViewController, ZLClipImageViewControlle
     }()
     
     private lazy var cancelBtn: ZLEnlargeButton = {
-        let btn = ZLEnlargeButton(type: .custom)
-        btn.setImage(.zl.getImage("zl_close"), for: .normal)
-        btn.adjustsImageWhenHighlighted = false
+        var config = UIButton.Configuration.plain()
+        config.image = .zl.getImage("zl_close")
+        config.contentInsets = .zero
+        
+        let btn = ZLEnlargeButton(configuration: config)
         btn.enlargeInset = 20
         btn.addTarget(self, action: #selector(cancelBtnClick), for: .touchUpInside)
         return btn
@@ -174,18 +174,22 @@ open class ZLClipImageViewController: UIViewController, ZLClipImageViewControlle
     }()
     
     lazy var doneBtn: ZLEnlargeButton = {
-        let btn = ZLEnlargeButton(type: .custom)
-        btn.setImage(.zl.getImage("zl_right"), for: .normal)
-        btn.adjustsImageWhenHighlighted = false
+        var config = UIButton.Configuration.plain()
+        config.image = .zl.getImage("zl_right")
+        config.contentInsets = .zero
+        
+        let btn = ZLEnlargeButton(configuration: config)
         btn.enlargeInset = 20
         btn.addTarget(self, action: #selector(doneBtnClick), for: .touchUpInside)
         return btn
     }()
     
     private lazy var rotateBtn: ZLEnlargeButton = {
-        let btn = ZLEnlargeButton(type: .custom)
-        btn.setImage(.zl.getImage("zl_rotateimage"), for: .normal)
-        btn.adjustsImageWhenHighlighted = false
+        var config = UIButton.Configuration.plain()
+        config.image = .zl.getImage("zl_rotateimage")
+        config.contentInsets = .zero
+        
+        let btn = ZLEnlargeButton(configuration: config)
         btn.enlargeInset = 20
         btn.addTarget(self, action: #selector(rotateBtnClick), for: .touchUpInside)
         return btn
@@ -260,7 +264,7 @@ open class ZLClipImageViewController: UIViewController, ZLClipImageViewControlle
     open override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { [.top, .bottom] }
     
     open override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
-        deviceIsiPhone() ? .portrait : .all
+        ZLCommonTools.deviceIsiPhone() ? .portrait : .all
     }
     
     deinit {
@@ -353,7 +357,6 @@ open class ZLClipImageViewController: UIViewController, ZLClipImageViewControlle
         }
         
         if let animateImageView {
-            cancelClipAnimateFrame = clipBoxFrame
             UIView.animate(withDuration: 0.25) {
                 animateImageView.frame = self.clipBoxFrame
                 self.bottomToolView.alpha = 1
@@ -382,9 +385,11 @@ open class ZLClipImageViewController: UIViewController, ZLClipImageViewControlle
         guard shouldLayout else { return }
         shouldLayout = false
         
+        overlayView.frame = view.bounds
         mainScrollView.frame = view.bounds
         
         layoutInitialImage(animate: true)
+        cancelClipAnimateFrame = clipBoxFrame
         
         bottomToolView.frame = CGRect(x: 0, y: view.bounds.height - ZLClipImageViewController.bottomToolViewH, width: view.bounds.width, height: ZLClipImageViewController.bottomToolViewH)
         bottomShadowLayer.frame = bottomToolView.bounds
@@ -410,7 +415,7 @@ open class ZLClipImageViewController: UIViewController, ZLClipImageViewControlle
     open override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
         super.viewWillTransition(to: size, with: coordinator)
         shouldLayout = true
-        maxClipFrame = calculateMaxClipFrame()
+        maxClipFrame = calculateMaxClipFrame(size: size)
     }
     
     private func setupUI() {
@@ -456,19 +461,20 @@ open class ZLClipImageViewController: UIViewController, ZLClipImageViewControlle
         } else {
             size = CGSize(width: fixLength, height: fixLength / ratio)
         }
-        thumbnailImage = editImage.zl.resize_vI(size)
+        thumbnailImage = editImage.zl.resize(size)
     }
     
     /// 计算最大裁剪范围
-    private func calculateMaxClipFrame() -> CGRect {
+    private func calculateMaxClipFrame(size: CGSize? = nil) -> CGRect {
+        let calSize = size ?? view.frame.size
         var insets = deviceSafeAreaInsets()
         insets.top += 20
         var rect = CGRect.zero
         var offsetx: CGFloat = 15
         rect.origin.x = offsetx
         rect.origin.y = insets.top
-        rect.size.width = UIScreen.main.bounds.width - 15 * 2
-        rect.size.height = UIScreen.main.bounds.height - insets.top - ZLClipImageViewController.bottomToolViewH - ZLClipImageViewController.clipRatioItemSize.height - 25
+        rect.size.width = calSize.width - 15 * 2
+        rect.size.height = calSize.height - insets.top - ZLClipImageViewController.bottomToolViewH - ZLClipImageViewController.clipRatioItemSize.height - 25
         return rect
     }
     
